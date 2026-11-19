@@ -23,8 +23,8 @@ stays on the phone and is never sent to the watch.
 | ![Overview](pebbledoist_overview.png) | ![List](pebbledoist_project.png) | ![Today](pebbledoist_today.png) |
 | **Details** | **Subtasks** | **Labels** |
 | ![Details](pebbledoist_detail.png) | ![Subtasks](pebbledoist_subtasks.png) | ![Labels](pebbledoist_labels.png) |
-| **Actions** | | |
-| ![Actions](pebbledoist_actions.png) | | |
+| **Actions** | **Sections** | |
+| ![Actions](pebbledoist_actions.png) | ![Sections](pebbledoist_sections.png) | |
 
 ## What it does
 
@@ -33,6 +33,9 @@ stays on the phone and is never sent to the watch.
   tasks and the time.
 - **Today** — everything due today or overdue; items are prefixed with their list name
   (e.g. `Work · Review the quote`). Each task row shows its **due date** on a line under the title.
+- **Sections** — a list's tasks are grouped under their Todoist **section** headers, in
+  Todoist's order: tasks without a section first, then each section that has open tasks.
+  The selection steps over the headers.
 - **Labels** — open **Labels** to browse your Todoist labels; pick one to see every task
   carrying it, across all your lists.
 - **Details** — select a task → **Details** to read its full title, deadline, **description**

@@ -4,6 +4,17 @@ All notable changes to PebbleDoist are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.8.0] - 2026-11-19
+
+### Added
+- **Sections.** A project's tasks are grouped under their Todoist section
+  headers, in Todoist's order: tasks without a section first, then each
+  section with open tasks (empty sections are left out). Headers can't be
+  selected; buttons and touch step over them. The phone fetches the sections
+  alongside the tasks; if that fetch fails the list shows as before, without
+  headers. Up to 16 sections per project; tasks of any further section join
+  the unsectioned group (new `TASK_SECTION` / `TASK_SECTIONS` message keys).
+
 ## [1.7.0] - 2026-10-11
 
 ### Added

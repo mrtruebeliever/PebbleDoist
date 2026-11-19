@@ -13,6 +13,8 @@
 #define TASK_DUE_LEN    32   // short human-readable due label, e.g. "26 jul 08:00"
 #define LABEL_NAME_LEN  32   // Todoist label name
 #define SUB_TITLE_LEN   96   // subtask text (shorter than a task's: MAX_SUBTASKS of them)
+#define MAX_SECTIONS    16   // Todoist sections of the open project
+#define SECTION_NAME_LEN 32
 
 // A list id can be a project id, TODAY_PROJECT_ID, or the "label:<name>" sentinel
 // used by the label-filtered task view, so it must hold "label:" + a label name.
@@ -87,6 +89,17 @@ void  data_set_task_count(int n);         // clamps to MAX_TASKS
 void  data_clear_tasks(void);
 Task *data_task(int i);                   // by index, NULL if out of range
 bool  data_remove_task_by_id(const char *id);  // optimistic removal; true if found
+
+// --- Sections of the currently-viewed project --------------------------------
+// A project's tasks arrive grouped by Todoist section: the unsectioned ones
+// first, then each section in its Todoist order. A task's section is 0 (none)
+// or 1..data_section_count(). Kept beside the tasks rather than in Task, so the
+// persisted Vandaag cache keeps its record size. Cleared with the tasks.
+int         data_section_count(void);
+void        data_set_sections(const char *joined);   // names separated by '\n'
+const char *data_section_name(int section);          // 1-based; "" if out of range
+int         data_task_section(int i);
+void        data_set_task_section(int i, int section);
 
 // --- Labels (label-filter list) ----------------------------------------------
 int    data_label_count(void);

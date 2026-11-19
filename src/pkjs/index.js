@@ -24,6 +24,7 @@ var LOAD_UNCONFIGURED = 3;
 var MAX_PROJECTS = 16;
 var MAX_TASKS = 64;
 var MAX_SUBTASKS = 12;   // mirrors data.h
+var MAX_SECTIONS = 16;   // mirrors data.h
 var TODAY_ID = 'today';
 
 // In-memory cache + what the watch is currently showing (for reloads). `detailId`
@@ -154,12 +155,19 @@ function streamProjects(projects, todayCount) {
 
 // Streams the task list one message at a time, advancing on each ACK.
 // `todayCount` is set only for the Vandaag list, so the glance follows it.
-function streamTasks(tasks, todayCount) {
+// `sectionNames` (project lists only) rides on the head; each task then carries
+// its 1-based index into it, or nothing when it has no section.
+function streamTasks(tasks, todayCount, sectionNames) {
   var count = Math.min(tasks.length, MAX_TASKS);
   var head = {};
   head[keys.TASK_COUNT] = count;
   head[keys.LOAD_STATE] = LOAD_OK;
   if (todayCount !== undefined) { head[keys.TODAY_COUNT] = todayCount; }
+  if (sectionNames && sectionNames.length) {
+    head[keys.TASK_SECTIONS] = sectionNames.map(function (n) {
+      return String(n).replace(/\n/g, ' ').substring(0, 31);
+    }).join('\n');
+  }
   Pebble.sendAppMessage(head, function () {
     var i = 0;
     function next() {
@@ -172,6 +180,7 @@ function streamTasks(tasks, todayCount) {
       msg[keys.TASK_DUE] = String(t.due || '').substring(0, 31);
       msg[keys.TASK_DONE] = t.done ? 1 : 0;
       if (t.sub) { msg[keys.TASK_SUBCOUNT] = t.sub; }   // omitted when 0 (the watch's default)
+      if (t.section) { msg[keys.TASK_SECTION] = t.section; }
       Pebble.sendAppMessage(msg, function () { i++; next(); },
         function () { console.log('task ' + i + ' send failed'); i++; next(); });
     }
@@ -304,10 +313,55 @@ function mapTasks(raw, prefixProject, dropChildren) {
     var done = t.is_completed || t.checked || t.completed || false;
     out.push({
       id: t.id, title: title, done: !!done, due: formatDue(t.due),
-      sub: counts[String(t.id)] || 0
+      sub: counts[String(t.id)] || 0,
+      sectionId: t.section_id ? String(t.section_id) : '',
+      order: Number(t.child_order !== undefined ? t.child_order : t.order) || 0
     });
   });
   return out;
+}
+
+// Groups a project's tasks the way Todoist shows them: the unsectioned tasks
+// first, then each section in its Todoist order, each group in Todoist's own
+// order (child_order). Sections without open tasks are left out. Returns
+// { tasks, names }, where each task gets `section` = 1-based index into names
+// (0 = none). `sections` null (the fetch failed) leaves the list as it came.
+// Tasks of a section that is unknown, or beyond the watch's MAX_SECTIONS, join
+// the unsectioned group rather than sit under another section's header.
+function groupBySection(tasks, sections) {
+  if (!sections) {
+    tasks.forEach(function (t) { t.section = 0; });
+    return { tasks: tasks, names: [] };
+  }
+  var orderOf = function (o) {
+    var v = Number(o.section_order !== undefined ? o.section_order : o.order);
+    return isNaN(v) ? 0 : v;
+  };
+  var ordered = sections.slice().sort(function (a, b) { return orderOf(a) - orderOf(b); });
+
+  // Number the sections that have tasks, in order, up to the watch's cap.
+  var used = {};
+  tasks.forEach(function (t) { if (t.sectionId) { used[t.sectionId] = true; } });
+  var names = [];
+  var idxOf = {};
+  ordered.forEach(function (sec) {
+    var id = String(sec.id);
+    if (used[id] && names.length < MAX_SECTIONS) {
+      names.push(String(sec.name || ''));
+      idxOf[id] = names.length;
+    }
+  });
+
+  var rows = tasks.map(function (t, i) {
+    t.section = (t.sectionId && idxOf[t.sectionId]) || 0;
+    return { t: t, i: i };
+  });
+  rows.sort(function (a, b) {
+    if (a.t.section !== b.t.section) { return a.t.section - b.t.section; }
+    if (a.t.order !== b.t.order) { return a.t.order - b.t.order; }
+    return a.i - b.i;
+  });
+  return { tasks: rows.map(function (r) { return r.t; }), names: names };
 }
 
 var LABEL_PREFIX = 'label:';
@@ -344,7 +398,20 @@ function loadTasks(projectId) {
   } else if (isLabel) {
     getLabelTasks(projectId.slice(LABEL_PREFIX.length), done);
   } else {
-    apiGetList('/tasks?project_id=' + encodeURIComponent(projectId) + '&limit=200', done);
+    // Tasks and sections in parallel; a failed section fetch only loses the
+    // headers, never the list.
+    var rawTasks, sections, pending = 2;
+    var finish = function () {
+      if (--pending > 0) { return; }
+      if (rawTasks === null) { sendLoad(LOAD_ERROR); return; }
+      taskCache[projectId] = rawTasks;
+      var g = groupBySection(mapTasks(rawTasks, false, true), sections);
+      streamTasks(g.tasks, undefined, g.names);
+    };
+    apiGetList('/tasks?project_id=' + encodeURIComponent(projectId) + '&limit=200',
+      function (list) { rawTasks = list; finish(); });
+    apiGetList('/sections?project_id=' + encodeURIComponent(projectId) + '&limit=200',
+      function (list) { sections = list; finish(); });
   }
 }
 

@@ -5,6 +5,10 @@ static int     s_project_count = 0;
 
 static Task    s_tasks[MAX_TASKS];
 static int     s_task_count = 0;
+static uint8_t s_task_section[MAX_TASKS];
+
+static char    s_sections[MAX_SECTIONS][SECTION_NAME_LEN];
+static int     s_section_count = 0;
 
 static Label   s_labels[MAX_LABELS];
 static int     s_label_count = 0;
@@ -88,6 +92,8 @@ void data_set_task_count(int n) {
 void data_clear_tasks(void) {
   s_task_count = 0;
   memset(s_tasks, 0, sizeof(s_tasks));
+  memset(s_task_section, 0, sizeof(s_task_section));
+  s_section_count = 0;
 }
 
 Task *data_task(int i) {
@@ -101,13 +107,52 @@ bool data_remove_task_by_id(const char *id) {
     if (strcmp(s_tasks[i].id, id) == 0) {
       for (int j = i; j < s_task_count - 1; j++) {
         s_tasks[j] = s_tasks[j + 1];
+        s_task_section[j] = s_task_section[j + 1];
       }
       s_task_count--;
       memset(&s_tasks[s_task_count], 0, sizeof(Task));
+      s_task_section[s_task_count] = 0;
       return true;
     }
   }
   return false;
+}
+
+// --- Sections ----------------------------------------------------------------
+
+int data_section_count(void) { return s_section_count; }
+
+void data_set_sections(const char *joined) {
+  s_section_count = 0;
+  memset(s_sections, 0, sizeof(s_sections));
+  if (!joined || !joined[0]) return;
+  const char *p = joined;
+  while (s_section_count < MAX_SECTIONS) {
+    const char *end = strchr(p, '\n');
+    size_t len = end ? (size_t)(end - p) : strlen(p);
+    if (len > SECTION_NAME_LEN - 1) len = SECTION_NAME_LEN - 1;
+    memcpy(s_sections[s_section_count], p, len);
+    s_sections[s_section_count][len] = '\0';
+    s_section_count++;
+    if (!end) break;
+    p = end + 1;
+  }
+}
+
+const char *data_section_name(int section) {
+  if (section < 1 || section > s_section_count) return "";
+  return s_sections[section - 1];
+}
+
+int data_task_section(int i) {
+  if (i < 0 || i >= MAX_TASKS) return 0;
+  return s_task_section[i];
+}
+
+void data_set_task_section(int i, int section) {
+  if (i < 0 || i >= MAX_TASKS) return;
+  if (section < 0 || section > MAX_SECTIONS) section = 0;
+  s_task_section[i] = (uint8_t)section;
 }
 
 // --- Labels ------------------------------------------------------------------

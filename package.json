@@ -1,7 +1,7 @@
 {
   "name": "pebbledoist",
   "author": "mrtruebeliever",
-  "version": "1.7.0",
+  "version": "1.8.0",
   "license": "MIT",
   "keywords": [
     "pebble-app"
@@ -46,6 +46,8 @@
       "TASK_DUE",
       "TASK_DONE",
       "TASK_SUBCOUNT",
+      "TASK_SECTION",
+      "TASK_SECTIONS",
       "REQUEST_TASKS",
       "PROJECT_ID",
       "ADD_TASK",

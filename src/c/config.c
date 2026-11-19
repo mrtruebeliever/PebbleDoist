@@ -162,6 +162,7 @@ static void apply_task(DictionaryIterator *iter) {
   if (subs < 0) subs = 0;
   if (subs > 255) subs = 255;
   tk->sub_count = (uint8_t)subs;
+  data_set_task_section(idx, (t = dict_find(iter, MESSAGE_KEY_TASK_SECTION)) ? tuple_int(t) : 0);
 }
 
 // Copies one subtask out of a per-subtask AppMessage (detail view stream).
@@ -278,6 +279,8 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
   if ((t = dict_find(iter, MESSAGE_KEY_TASK_COUNT))) {
     data_clear_tasks();
     s_task_total = tuple_int(t);
+    Tuple *ts = dict_find(iter, MESSAGE_KEY_TASK_SECTIONS);
+    data_set_sections(ts ? ts->value->cstring : "");
   }
   // Label list head — reset; items follow. Labels are a transient view (not cached).
   if ((t = dict_find(iter, MESSAGE_KEY_LABEL_COUNT))) {
