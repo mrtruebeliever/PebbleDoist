@@ -15,6 +15,7 @@
 #define SUB_TITLE_LEN   96   // subtask text (shorter than a task's: MAX_SUBTASKS of them)
 #define MAX_SECTIONS    16   // Todoist sections of the open project
 #define SECTION_NAME_LEN 32
+#define SECTION_ID_LEN  24
 
 // A list id can be a project id, TODAY_PROJECT_ID, or the "label:<name>" sentinel
 // used by the label-filtered task view, so it must hold "label:" + a label name.
@@ -96,8 +97,13 @@ bool  data_remove_task_by_id(const char *id);  // optimistic removal; true if fo
 // or 1..data_section_count(). Kept beside the tasks rather than in Task, so the
 // persisted Vandaag cache keeps its record size. Cleared with the tasks.
 int         data_section_count(void);
-void        data_set_sections(const char *joined);   // names separated by '\n'
+// Names and ids separated by '\n'; states is one '0' or '1' (folded) per section.
+void        data_set_sections(const char *names, const char *ids, const char *states);
 const char *data_section_name(int section);          // 1-based; "" if out of range
+const char *data_section_id(int section);            // 1-based; "" if out of range
+bool        data_section_collapsed(int section);
+void        data_set_section_collapsed(int section, bool collapsed);
+int         data_section_task_count(int section);    // its tasks that have arrived
 int         data_task_section(int i);
 void        data_set_task_section(int i, int section);
 

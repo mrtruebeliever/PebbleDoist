@@ -16,6 +16,10 @@ var L = {
     default_label: 'Default project', today: 'Today', save: 'Save',
     tl_heading: 'Timeline', tl_label: 'Show on timeline',
     tl_desc: 'Show upcoming tasks (next 3 days) as pins on your Pebble timeline, with a reminder at the deadline.',
+    sort_label: 'Order', sort_todoist: 'As in Todoist', sort_name: 'Alphabetical', sort_count: 'Most tasks first',
+    sec_label: 'Collapse sections',
+    sec_desc: 'How a section starts out. Fold or unfold one on the watch with Select or a tap and it stays that way. Changing this setting applies to all sections again.',
+    ad_label: 'Include tasks without a time', ad_desc: 'Tasks with only a date appear at 8:00, with a reminder. Off: only tasks with a time.',
     notoken: 'Enter your token and save. Then reopen settings to choose your projects.'
   },
   nl: {
@@ -31,6 +35,10 @@ var L = {
     default_label: 'Standaardproject', today: 'Vandaag', save: 'Opslaan',
     tl_heading: 'Timeline', tl_label: 'Op timeline tonen',
     tl_desc: 'Toon aankomende taken (komende 3 dagen) als pins op je Pebble-timeline, met een herinnering op de deadline.',
+    sort_label: 'Volgorde', sort_todoist: 'Zoals in Todoist', sort_name: 'Alfabetisch', sort_count: 'Meeste taken eerst',
+    sec_label: 'Secties inklappen',
+    sec_desc: 'Hoe een sectie begint. Klap je er een in of uit op het horloge (met Select of een tik), dan blijft die zo. Wijzig je deze instelling, dan geldt ze weer voor alle secties.',
+    ad_label: 'Ook taken zonder uur', ad_desc: 'Taken met alleen een datum staan om 8:00, met een herinnering. Uit: alleen taken met een uur.',
     notoken: 'Vul je token in en sla op. Heropen daarna de instellingen om je projecten te kiezen.'
   },
   fr: {
@@ -46,6 +54,10 @@ var L = {
     default_label: 'Projet par défaut', today: 'Aujourd\'hui', save: 'Enregistrer',
     tl_heading: 'Timeline', tl_label: 'Afficher sur la timeline',
     tl_desc: 'Affiche les tâches à venir (3 prochains jours) comme des pins sur la timeline Pebble, avec un rappel à l\'échéance.',
+    sort_label: 'Ordre', sort_todoist: 'Comme dans Todoist', sort_name: 'Alphabétique', sort_count: 'Le plus de tâches d\'abord',
+    sec_label: 'Replier les sections',
+    sec_desc: 'État de départ d\'une section. Repliez ou dépliez-la sur la montre avec Sélection ou en la touchant : elle reste ainsi. Modifier ce réglage l\'applique à nouveau à toutes les sections.',
+    ad_label: 'Inclure les tâches sans heure', ad_desc: 'Les tâches avec une date seule apparaissent à 8:00, avec un rappel. Désactivé : uniquement les tâches avec une heure.',
     notoken: 'Saisissez votre jeton et enregistrez. Rouvrez ensuite les réglages pour choisir vos projets.'
   },
   de: {
@@ -61,6 +73,10 @@ var L = {
     default_label: 'Standardprojekt', today: 'Heute', save: 'Speichern',
     tl_heading: 'Timeline', tl_label: 'In Timeline anzeigen',
     tl_desc: 'Anstehende Aufgaben (nächste 3 Tage) als Pins in der Pebble-Timeline anzeigen, mit Erinnerung zum Fälligkeitstermin.',
+    sort_label: 'Reihenfolge', sort_todoist: 'Wie in Todoist', sort_name: 'Alphabetisch', sort_count: 'Meiste Aufgaben zuerst',
+    sec_label: 'Abschnitte einklappen',
+    sec_desc: 'Wie ein Abschnitt anfangs erscheint. Klappst du ihn auf der Uhr mit Select oder per Tippen ein oder aus, bleibt er so. Eine Änderung hier gilt wieder für alle Abschnitte.',
+    ad_label: 'Auch Aufgaben ohne Uhrzeit', ad_desc: 'Aufgaben mit nur einem Datum erscheinen um 8:00, mit Erinnerung. Aus: nur Aufgaben mit Uhrzeit.',
     notoken: 'Token eingeben und speichern. Öffne danach die Einstellungen erneut, um deine Projekte zu wählen.'
   },
   es: {
@@ -76,6 +92,10 @@ var L = {
     default_label: 'Proyecto predeterminado', today: 'Hoy', save: 'Guardar',
     tl_heading: 'Timeline', tl_label: 'Mostrar en la timeline',
     tl_desc: 'Muestra las tareas próximas (próximos 3 días) como pines en la timeline de Pebble, con un recordatorio en la fecha límite.',
+    sort_label: 'Orden', sort_todoist: 'Como en Todoist', sort_name: 'Alfabético', sort_count: 'Más tareas primero',
+    sec_label: 'Contraer secciones',
+    sec_desc: 'Cómo aparece una sección al principio. Si la contraes o despliegas en el reloj con Select o tocándola, se queda así. Cambiar este ajuste lo aplica de nuevo a todas las secciones.',
+    ad_label: 'Incluir tareas sin hora', ad_desc: 'Las tareas con solo una fecha aparecen a las 8:00, con un recordatorio. Desactivado: solo tareas con hora.',
     notoken: 'Introduce tu token y guarda. Luego vuelve a abrir los ajustes para elegir tus proyectos.'
   }
 };
@@ -134,7 +154,17 @@ function buildConfig(langIdx, allProjects, snap) {
       { type: 'heading', defaultValue: s.projects_heading },
       { type: 'text', defaultValue: s.projects_desc },
       { type: 'checkboxgroup', messageKey: 'PROJECTS_SEL', label: s.projects_label,
-        options: names, defaultValue: flags }
+        options: names, defaultValue: flags },
+      { type: 'select', messageKey: 'PROJECT_SORT', label: s.sort_label,
+        defaultValue: String(snap.projectSort || 0),
+        options: [
+          { label: s.sort_todoist, value: '0' },
+          { label: s.sort_name, value: '1' },
+          { label: s.sort_count, value: '2' }
+        ] },
+      { type: 'toggle', messageKey: 'SECTIONS_COLLAPSED', label: s.sec_label,
+        defaultValue: !!snap.sectionsCollapsed },
+      { type: 'text', defaultValue: s.sec_desc }
     ] });
 
     var defOptions = [{ label: s.today, value: 'today' }];
@@ -158,7 +188,10 @@ function buildConfig(langIdx, allProjects, snap) {
       { type: 'heading', defaultValue: s.tl_heading },
       { type: 'text', defaultValue: s.tl_desc },
       { type: 'toggle', messageKey: 'TIMELINE_ENABLED', label: s.tl_label,
-        defaultValue: !!snap.tlEnabled }
+        defaultValue: !!snap.tlEnabled },
+      { type: 'toggle', messageKey: 'TIMELINE_ALLDAY', label: s.ad_label,
+        defaultValue: snap.tlAllDay !== false },
+      { type: 'text', defaultValue: s.ad_desc }
     ] });
   } else {
     items.push({ type: 'section', items: [

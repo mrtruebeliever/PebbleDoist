@@ -19,7 +19,10 @@ FEATURES
 • Today — everything due today or overdue, each row prefixed with the list it
   belongs to and its due date underneath.
 • Sections — a list's tasks are grouped under their Todoist section headers,
-  in the same order as in Todoist. Handy for a shopping list sorted by aisle.
+  in the same order as in Todoist. Fold the ones you don't need with a press or
+  a tap, and they stay folded. Handy for a shopping list sorted by aisle.
+• Your order — show your lists as arranged in Todoist, alphabetically, or with
+  the fullest one first.
 • Labels — browse your Todoist labels and see every task carrying one, across
   all your lists.
 • Details — a task's full title, deadline, description and labels as coloured
@@ -34,7 +37,8 @@ FEATURES
   working exactly as they did.
 • Timeline pins (optional) — tasks due in the next few days appear on the Pebble
   timeline with a reminder that buzzes at the deadline, and completing or
-  rescheduling a task clears or moves its pin.
+  rescheduling a task clears or moves its pin. Tasks without a time can be left
+  out.
 • Text size — follows your watch's text size, or pick small, medium or large
   task rows from the phone.
 • Today's count in the app list, and an optional tone when you tick a task off.

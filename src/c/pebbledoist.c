@@ -37,6 +37,7 @@ static void inbox_dropped(AppMessageResult reason, void *context) {
 
 static void outbox_failed(DictionaryIterator *iter, AppMessageResult reason, void *context) {
   APP_LOG(APP_LOG_LEVEL_ERROR, "Outbox failed: %d", (int)reason);
+  if (config_outbox_failed(iter)) { return; }
   data_set_load_state(LOAD_ERROR);
   on_data_changed();
 }
@@ -91,6 +92,7 @@ static void init(void) {
   app_message_register_inbox_received(config_inbox_received);
   app_message_register_inbox_dropped(inbox_dropped);
   app_message_register_outbox_failed(outbox_failed);
+  app_message_register_outbox_sent(config_outbox_sent);
   app_message_open(2048, 256);
 
   window_stack_push(project_list_window(), true);

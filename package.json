@@ -1,7 +1,7 @@
 {
   "name": "pebbledoist",
   "author": "mrtruebeliever",
-  "version": "1.8.0",
+  "version": "1.9.0",
   "license": "MIT",
   "keywords": [
     "pebble-app"
@@ -12,6 +12,11 @@
     "uuid": "69de8701-3317-4381-bb1b-9760d6a14a19",
     "sdkVersion": "3",
     "enableMultiJS": true,
+    "manifestVersion": 2,
+    "usesPermissions": [
+      {"name": "Internet", "parameters": {"domains": ["api.todoist.com"]}, "reason": "To load and update your Todoist tasks", "required": true},
+      {"name": "Timeline", "reason": "To show upcoming tasks on your timeline, if you turn that on", "required": false}
+    ],
     "capabilities": [
       "configurable"
     ],
@@ -70,7 +75,14 @@
       "SUB_ID",
       "SUB_TITLE",
       "TODAY_COUNT",
-      "DONE_SOUND"
+      "DONE_SOUND",
+      "SECTION_IDS",
+      "SECTION_STATES",
+      "SECTION_ID",
+      "SECTION_COLLAPSED",
+      "PROJECT_SORT",
+      "SECTIONS_COLLAPSED",
+      "TIMELINE_ALLDAY"
     ],
     "resources": {
       "media": [

@@ -57,4 +57,11 @@ void config_add_task(const char *project_id, const char *content);
 void config_add_subtask(const char *parent_id, const char *content);  // child of a task
 void config_close_task(const char *task_id);
 void config_delete_task(const char *task_id);
+// Tells the phone, which remembers it, that a section was folded or unfolded.
+// Kept until the phone has it, so quick toggles are never lost.
+void config_save_section(const char *project_id, const char *section_id, bool collapsed);
+// AppMessage outbox results. The second returns true when the failure needs no
+// error on screen (a section toggle: the list itself is fine).
+void config_outbox_sent(DictionaryIterator *iter, void *context);
+bool config_outbox_failed(DictionaryIterator *iter);
 void config_request_refresh(void);                  // reload the project list
