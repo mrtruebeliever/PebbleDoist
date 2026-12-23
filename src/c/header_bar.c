@@ -112,6 +112,7 @@ static void header_update(Layer *layer, GContext *ctx) {
 }
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
+  appearance_tick();
   if (s_active) { layer_mark_dirty(s_active); }
 }
 

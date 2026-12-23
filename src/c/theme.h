@@ -1,5 +1,6 @@
 #pragma once
 #include <pebble.h>
+#include "appearance.h"
 
 // Todoist-ish red accent, used for highlight rows and the status bar.
 #define ACCENT_HEX 0xE44332
@@ -7,31 +8,31 @@
 static inline GColor theme_accent(void) { return GColorFromHEX(ACCENT_HEX); }
 
 // The selected row. Black-and-white has no red: the accent would land on black
-// or a dither, so the highlight is black there and the row's text inverts.
+// or a dither, so the highlight is the text colour there and the row's text inverts.
 static inline GColor theme_highlight_bg(void) {
-  return PBL_IF_COLOR_ELSE(theme_accent(), GColorBlack);
+  return PBL_IF_COLOR_ELSE(theme_accent(), color_fg());
 }
 
 // Primary text and line art on a list row. Dark on the red highlight reads
-// better in low light than white; on black-and-white it has to turn white.
+// better in low light than white; on black-and-white it has to invert.
 static inline GColor theme_row_fg(bool hl) {
-  return PBL_IF_COLOR_ELSE(GColorBlack, hl ? GColorWhite : GColorBlack);
+  return hl ? PBL_IF_COLOR_ELSE(GColorBlack, color_bg()) : color_fg();
 }
 
 // Secondary text on a row (subtitles, due dates): grey until selected.
 static inline GColor theme_row_dim(bool hl) {
-  return PBL_IF_COLOR_ELSE(hl ? GColorBlack : GColorDarkGray, theme_row_fg(hl));
+  return hl ? theme_row_fg(true) : color_dim();
 }
 
 // Accent-coloured text on a row (the Undo hint), which the highlight would
 // swallow, so it takes the row's foreground once selected.
 static inline GColor theme_row_accent(bool hl) {
-  return hl ? theme_row_fg(true) : PBL_IF_COLOR_ELSE(theme_accent(), GColorBlack);
+  return hl ? theme_row_fg(true) : PBL_IF_COLOR_ELSE(theme_accent(), color_fg());
 }
 
 // Accent text off the list (the detail view's due date and section header).
 static inline GColor theme_accent_text(void) {
-  return PBL_IF_COLOR_ELSE(theme_accent(), GColorBlack);
+  return PBL_IF_COLOR_ELSE(theme_accent(), color_fg());
 }
 
 // Inset of a row that sits on the screen's middle line -- the focused one, since

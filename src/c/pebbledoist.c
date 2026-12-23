@@ -1,5 +1,6 @@
 #include <pebble.h>
 #include "config.h"
+#include "appearance.h"
 #include "data.h"
 #include "glance.h"
 #include "cache.h"
@@ -82,6 +83,7 @@ static void init(void) {
   dictation_flow_init();
   header_bar_init();
   config_load();
+  appearance_init(PERSIST_BACKGROUND, on_data_changed);
   // Paint the overview instantly from the cached project list; the phone's
   // "ready" handler re-fetches in the background and overwrites it. Falls back
   // to the loading spinner only on a first run with no cache yet.

@@ -59,6 +59,8 @@ function getFontSize() {
 
 // Quick-complete: Select on a task completes it. Default off.
 function getQuickComplete() { return localStorage.getItem('QUICK_COMPLETE') === '1'; }
+// Background on the watch: 0=light (default), 1=dark, 2=as the watch (mirrors appearance.h).
+function getBackground() { return parseInt(localStorage.getItem('BACKGROUND'), 10) || 0; }
 function getDoneSound() { return localStorage.getItem('DONE_SOUND') === '1'; }
 
 // Order of the project list (see projects.js). Default: as in Todoist.
@@ -851,6 +853,7 @@ function settingsSnapshot() {
     fontSize: getFontSize(),
     quickComplete: getQuickComplete(),
     doneSound: getDoneSound(),
+    background: getBackground(),
     startView: getStartView(),
     defId: getDefId(),
     tlEnabled: getTimelineEnabled(),
@@ -889,6 +892,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   if (!(fontSize >= 0 && fontSize <= 3)) { fontSize = 3; }
   var quickComplete = !!pick('QUICK_COMPLETE');
   var doneSound = !!pick('DONE_SOUND');
+  var background = parseInt(pick('BACKGROUND'), 10) || 0;
   var startView = parseInt(pick('START_VIEW'), 10) || 0;
   var defId = (pick('DEFAULT_PROJECT') || '').toString();
   var defName = (defId === TODAY_ID) ? '' : nameForId(defId, all);
@@ -906,6 +910,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   localStorage.setItem('LANG', String(lang));
   localStorage.setItem('FONT_SIZE', String(fontSize));
   localStorage.setItem('QUICK_COMPLETE', quickComplete ? '1' : '0');
+  localStorage.setItem('BACKGROUND', String(background));
   localStorage.setItem('DONE_SOUND', doneSound ? '1' : '0');
   localStorage.setItem('START_VIEW', String(startView));
   localStorage.setItem('DEF_ID', defId);
@@ -925,6 +930,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   msg[keys.LANGUAGE] = lang;
   msg[keys.FONT_SIZE] = fontSize;
   msg[keys.QUICK_COMPLETE] = quickComplete ? 1 : 0;
+  msg[keys.BACKGROUND] = background;
   msg[keys.DONE_SOUND] = doneSound ? 1 : 0;
   msg[keys.START_VIEW] = startView;
   msg[keys.DEFAULT_PROJECT_ID] = defId;

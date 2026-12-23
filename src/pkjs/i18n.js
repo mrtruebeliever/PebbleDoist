@@ -4,6 +4,8 @@ var LANGS = ['en', 'nl', 'fr', 'de', 'es'];
 
 var L = {
   en: {
+    bg_label: 'Background', bg_light: 'Light', bg_dark: 'Dark', bg_watch: 'Follow the watch',
+    bg_desc: 'Follow the watch: light or dark as its own Dark Mode (Settings > Themes on the watch). Needs PebbleOS 4.47; on an older watch the background stays light.',
     token_desc: 'Enter your Todoist API token (Todoist → Settings → Integrations → Developer). It stays on your phone only and is never sent to the watch.',
     token_label: 'API token', language: 'Language', automatic: 'Automatic (watch language)',
     font_label: 'Task titles size',
@@ -23,6 +25,8 @@ var L = {
     notoken: 'Enter your token and save. Then reopen settings to choose your projects.'
   },
   nl: {
+    bg_label: 'Achtergrond', bg_light: 'Licht', bg_dark: 'Donker', bg_watch: 'Volg het horloge',
+    bg_desc: 'Volg het horloge: licht of donker zoals de Dark Mode van het horloge zelf (Settings > Themes op het horloge). Kan vanaf PebbleOS 4.47; op een ouder horloge blijft de achtergrond licht.',
     token_desc: 'Vul je Todoist API-token in (Todoist → Instellingen → Integraties → Ontwikkelaar). De token blijft alleen op je telefoon en wordt nooit naar het horloge gestuurd.',
     token_label: 'API-token', language: 'Taal', automatic: 'Automatisch (horlogetaal)',
     font_label: 'Taaktitelgrootte',
@@ -42,6 +46,8 @@ var L = {
     notoken: 'Vul je token in en sla op. Heropen daarna de instellingen om je projecten te kiezen.'
   },
   fr: {
+    bg_label: 'Arrière-plan', bg_light: 'Clair', bg_dark: 'Sombre', bg_watch: 'Suivre la montre',
+    bg_desc: 'Suivre la montre : clair ou sombre selon son propre Dark Mode (Settings > Themes sur la montre). Demande PebbleOS 4.47 ; sur une montre plus ancienne, le fond reste clair.',
     token_desc: 'Saisissez votre jeton API Todoist (Todoist → Paramètres → Intégrations → Développeur). Il reste uniquement sur votre téléphone et n\'est jamais envoyé à la montre.',
     token_label: 'Jeton API', language: 'Langue', automatic: 'Automatique (langue de la montre)',
     font_label: 'Taille des titres',
@@ -61,6 +67,8 @@ var L = {
     notoken: 'Saisissez votre jeton et enregistrez. Rouvrez ensuite les réglages pour choisir vos projets.'
   },
   de: {
+    bg_label: 'Hintergrund', bg_light: 'Hell', bg_dark: 'Dunkel', bg_watch: 'Wie die Uhr',
+    bg_desc: 'Wie die Uhr: hell oder dunkel nach ihrem eigenen Dark Mode (Settings > Themes auf der Uhr). Braucht PebbleOS 4.47; auf einer älteren Uhr bleibt der Hintergrund hell.',
     token_desc: 'Gib deinen Todoist API-Token ein (Todoist → Einstellungen → Integrationen → Entwickler). Er bleibt nur auf deinem Telefon und wird nie an die Uhr gesendet.',
     token_label: 'API-Token', language: 'Sprache', automatic: 'Automatisch (Uhrsprache)',
     font_label: 'Aufgabentitelgröße',
@@ -80,6 +88,8 @@ var L = {
     notoken: 'Token eingeben und speichern. Öffne danach die Einstellungen erneut, um deine Projekte zu wählen.'
   },
   es: {
+    bg_label: 'Fondo', bg_light: 'Claro', bg_dark: 'Oscuro', bg_watch: 'Seguir el reloj',
+    bg_desc: 'Seguir el reloj: claro u oscuro según su propio Dark Mode (Settings > Themes en el reloj). Requiere PebbleOS 4.47; en un reloj más antiguo, el fondo queda claro.',
     token_desc: 'Introduce tu token de API de Todoist (Todoist → Ajustes → Integraciones → Desarrollador). Permanece solo en tu teléfono y nunca se envía al reloj.',
     token_label: 'Token de API', language: 'Idioma', automatic: 'Automático (idioma del reloj)',
     font_label: 'Tamaño de títulos',
@@ -129,6 +139,13 @@ function buildConfig(langIdx, allProjects, snap) {
           { label: 'Deutsch', value: '3' },
           { label: 'Español', value: '4' }
         ] },
+      { type: 'select', messageKey: 'BACKGROUND', label: s.bg_label,
+        defaultValue: String(snap.background || 0),
+        options: [
+          { label: s.bg_light, value: '0' },
+          { label: s.bg_dark, value: '1' },
+          { label: s.bg_watch, value: '2' }
+        ], description: s.bg_desc },
       { type: 'select', messageKey: 'FONT_SIZE', label: s.font_label,
         defaultValue: String(snap.fontSize != null ? snap.fontSize : 3),
         options: [

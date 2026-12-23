@@ -68,6 +68,8 @@ stays on the phone and is never sent to the watch.
   ticks a task off, with a short **Undo** window; long-press still opens the menu.
 - **Sound on completion** *(optional)* — a short two-note tone when a task is ticked off,
   on top of the vibration. Silent during Quiet Time or when the watch speaker is muted.
+- **Background** — light, dark, or following the watch's own Dark Mode (PebbleOS 4.47 and later;
+  `darkmode.c` tells how).
 - **Text size** — **Automatic** (the default) follows the watch's own text size; or set task
   lists to **Small**, **Medium** or **Large** in the phone settings. The rows grow with the
   text so more titles fit, or fewer but bigger ones do.

@@ -39,6 +39,7 @@ FEATURES
   timeline with a reminder that buzzes at the deadline, and completing or
   rescheduling a task clears or moves its pin. Tasks without a time can be left
   out.
+• Light or dark background, or follow the Dark Mode of the watch (PebbleOS 4.47+)
 • Text size — follows your watch's text size, or pick small, medium or large
   task rows from the phone.
 • Today's count in the app list, and an optional tone when you tick a task off.

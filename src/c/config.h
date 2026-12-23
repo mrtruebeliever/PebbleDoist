@@ -9,6 +9,7 @@
 #define PERSIST_FONT_SIZE        5
 #define PERSIST_QUICK_COMPLETE   6
 #define PERSIST_DONE_SOUND       7
+#define PERSIST_BACKGROUND       8
 
 // Task-list text size (mirrors the Clay FONT_SIZE select).
 #define FONT_SIZE_SMALL   0

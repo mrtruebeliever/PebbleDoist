@@ -1,7 +1,7 @@
 {
   "name": "pebbledoist",
   "author": "mrtruebeliever",
-  "version": "1.9.0",
+  "version": "1.10.0",
   "license": "MIT",
   "keywords": [
     "pebble-app"
@@ -82,7 +82,8 @@
       "SECTION_COLLAPSED",
       "PROJECT_SORT",
       "SECTIONS_COLLAPSED",
-      "TIMELINE_ALLDAY"
+      "TIMELINE_ALLDAY",
+      "BACKGROUND"
     ],
     "resources": {
       "media": [

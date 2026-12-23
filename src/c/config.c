@@ -1,4 +1,5 @@
 #include "config.h"
+#include "appearance.h"
 #include "data.h"
 #include "cache.h"
 #include "i18n.h"
@@ -244,6 +245,8 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
     s_font_size = resolve_font_size(tuple_int(t));
     persist_write_int(PERSIST_FONT_SIZE, s_font_size);
   }
+
+  if ((t = dict_find(iter, MESSAGE_KEY_BACKGROUND))) { appearance_set(tuple_int(t)); }
 
   if ((t = dict_find(iter, MESSAGE_KEY_QUICK_COMPLETE))) {
     s_quick_complete = tuple_int(t) != 0;

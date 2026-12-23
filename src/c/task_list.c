@@ -432,7 +432,7 @@ static void draw_section_row(GContext *ctx, const Layer *cell, int section) {
                      GRect(b.origin.x + 34, 4, b.size.w - 40 - count_w, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   if (hl) { return; }
-  graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorLightGray, GColorBlack));
+  graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(color_line(), color_fg()));
   graphics_draw_line(ctx, GPoint(b.origin.x + 10, b.size.h - 2),
                      GPoint(b.origin.x + b.size.w - 6, b.size.h - 2));
 }
@@ -455,7 +455,7 @@ static void draw_status_row(GContext *ctx, const Layer *cell) {
   graphics_draw_text(ctx, title, fonts_get_system_font(FONT_KEY_GOTHIC_24_BOLD),
                      GRect(b.origin.x + 8, 2, b.size.w - 12, 28),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
-  graphics_context_set_text_color(ctx, PBL_IF_COLOR_ELSE(GColorDarkGray, theme_row_fg(hl)));
+  graphics_context_set_text_color(ctx, theme_row_dim(hl));
   graphics_draw_text(ctx, sub, fonts_get_system_font(FONT_KEY_GOTHIC_14),
                      GRect(b.origin.x + 8, 26, b.size.w - 12, 16),
                      GTextOverflowModeFill, GTextAlignmentLeft, NULL);
@@ -660,6 +660,14 @@ static void tap_at(GPoint point) {
 }
 #endif
 
+// The colours of the background setting; again whenever it may have changed.
+static void apply_colors(void) {
+  if (s_window) window_set_background_color(s_window, color_bg());
+  if (!s_menu) return;
+  menu_layer_set_normal_colors(s_menu, color_bg(), color_fg());
+  menu_layer_set_highlight_colors(s_menu, theme_highlight_bg(), theme_row_fg(true));
+}
+
 static void window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect b = layer_get_bounds(root);
@@ -674,8 +682,7 @@ static void window_load(Window *window) {
     .select_long_click = select_long_click,
     .selection_changed = selection_changed,
   });
-  menu_layer_set_normal_colors(s_menu, GColorWhite, GColorBlack);
-  menu_layer_set_highlight_colors(s_menu, theme_highlight_bg(), theme_row_fg(true));
+  apply_colors();
   menu_layer_set_click_config_onto_window(s_menu, window);
   layer_add_child(root, menu_layer_get_layer(s_menu));
 
@@ -710,6 +717,7 @@ static void window_unload(Window *window) {
 }
 
 static void window_appear(Window *window) {
+  apply_colors();
   s_shown = true;
   header_bar_set_active(s_header, s_title, HEADER_COUNT_TASKS);   // project / Today / label name
   update_refresh_bar();
@@ -741,7 +749,7 @@ void task_list_push(const char *list_id, const char *title, TaskListMode mode) {
   config_request_tasks(s_project_id);
 
   s_window = window_create();
-  window_set_background_color(s_window, GColorWhite);
+  window_set_background_color(s_window, color_bg());
   window_set_window_handlers(s_window, (WindowHandlers){
     .load = window_load,
     .unload = window_unload,
@@ -752,6 +760,7 @@ void task_list_push(const char *list_id, const char *title, TaskListMode mode) {
 }
 
 void task_list_reload(void) {
+  apply_colors();
   if (s_menu) menu_layer_reload_data(s_menu);
   update_refresh_bar();
 }

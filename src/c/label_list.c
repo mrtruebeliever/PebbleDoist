@@ -158,6 +158,14 @@ static void tap_at(GPoint point) {
 }
 #endif
 
+// The colours of the background setting; again whenever it may have changed.
+static void apply_colors(void) {
+  if (s_window) window_set_background_color(s_window, color_bg());
+  if (!s_menu) return;
+  menu_layer_set_normal_colors(s_menu, color_bg(), color_fg());
+  menu_layer_set_highlight_colors(s_menu, theme_highlight_bg(), theme_row_fg(true));
+}
+
 static void window_load(Window *window) {
   Layer *root = window_get_root_layer(window);
   GRect b = layer_get_bounds(root);
@@ -170,8 +178,7 @@ static void window_load(Window *window) {
     .draw_row = draw_row,
     .select_click = select_click,
   });
-  menu_layer_set_normal_colors(s_menu, GColorWhite, GColorBlack);
-  menu_layer_set_highlight_colors(s_menu, theme_highlight_bg(), theme_row_fg(true));
+  apply_colors();
   menu_layer_set_click_config_onto_window(s_menu, window);
   layer_add_child(root, menu_layer_get_layer(s_menu));
 
@@ -201,7 +208,7 @@ static void window_unload(Window *window) {
   s_window = NULL;
 }
 
-static void window_appear(Window *window)    { s_shown = true; header_bar_set_active(s_header, i18n(STR_LABELS), HEADER_COUNT_NONE); update_refresh_bar(); touch_nav_set_settled_handler(touch_settled); }
+static void window_appear(Window *window)    { s_shown = true; apply_colors(); header_bar_set_active(s_header, i18n(STR_LABELS), HEADER_COUNT_NONE); update_refresh_bar(); touch_nav_set_settled_handler(touch_settled); }
 static void window_disappear(Window *window) { s_shown = false; touch_nav_reset(); }
 
 void label_list_push(void) {
@@ -210,7 +217,7 @@ void label_list_push(void) {
   config_request_labels();
 
   s_window = window_create();
-  window_set_background_color(s_window, GColorWhite);
+  window_set_background_color(s_window, color_bg());
   window_set_window_handlers(s_window, (WindowHandlers){
     .load = window_load,
     .unload = window_unload,
@@ -221,6 +228,7 @@ void label_list_push(void) {
 }
 
 void label_list_reload(void) {
+  apply_colors();
   if (s_menu) menu_layer_reload_data(s_menu);
   update_refresh_bar();
 }

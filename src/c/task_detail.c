@@ -126,7 +126,7 @@ static int render_subtasks(GContext *ctx, int ox, int oy, int width, bool draw) 
   if (n <= 0 || width <= 0) { return 0; }
 
   if (draw) {
-    graphics_context_set_stroke_color(ctx, GColorLightGray);
+    graphics_context_set_stroke_color(ctx, color_line());
     graphics_draw_line(ctx, GPoint(ox, oy + 3), GPoint(ox + width, oy + 3));
     graphics_context_set_text_color(ctx, theme_accent_text());
     graphics_draw_text(ctx, s_sub_hdr, fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
@@ -441,7 +441,10 @@ static void clear_layers(void) {
   if (s_scroll) { scroll_layer_destroy(s_scroll); s_scroll = NULL; }
 }
 
+static bool s_built_dark;   // the text layers keep the colours they were made with
+
 static void build(Window *window) {
+  s_built_dark = appearance_dark();
   Layer *root = window_get_root_layer(window);
   GRect bounds = layer_get_bounds(root);
 
@@ -470,7 +473,7 @@ static void build(Window *window) {
   s_title = text_layer_create(GRect(pad_x, pad_top, w, title_h));
   text_layer_set_font(s_title, title_font);
   text_layer_set_background_color(s_title, GColorClear);
-  text_layer_set_text_color(s_title, GColorBlack);
+  text_layer_set_text_color(s_title, color_fg());
   text_layer_set_overflow_mode(s_title, GTextOverflowModeWordWrap);
   text_layer_set_text_alignment(s_title, head_align);
   text_layer_set_text(s_title, s_title_buf);
@@ -510,7 +513,7 @@ static void build(Window *window) {
     s_desc = text_layer_create(GRect(pad_x, y, w, desc_h));
     text_layer_set_font(s_desc, desc_font);
     text_layer_set_background_color(s_desc, GColorClear);
-    text_layer_set_text_color(s_desc, GColorBlack);
+    text_layer_set_text_color(s_desc, color_fg());
     text_layer_set_overflow_mode(s_desc, GTextOverflowModeWordWrap);
     text_layer_set_text(s_desc, desc);   // points at data.c's stable static buffer
     scroll_layer_add_child(s_scroll, text_layer_get_layer(s_desc));
@@ -636,7 +639,10 @@ static void window_unload(Window *window) {
   s_window = NULL;
 }
 
-static void window_appear(Window *window)    { s_shown = true; }
+static void window_appear(Window *window) {
+  s_shown = true;
+  if (s_built_dark != appearance_dark()) task_detail_reload();   // changed under a menu
+}
 static void window_disappear(Window *window) {
   s_shown = false;
   touch_nav_reset();
@@ -662,7 +668,7 @@ void task_detail_push(const Task *t) {
   config_request_task_detail(t->id);
 
   s_window = window_create();
-  window_set_background_color(s_window, GColorWhite);
+  window_set_background_color(s_window, color_bg());
   window_set_window_handlers(s_window, (WindowHandlers){
     .load = window_load,
     .unload = window_unload,
@@ -680,6 +686,7 @@ void task_detail_reload(void) {
   // back to the start of the description they were reading.
   GPoint offset = s_scroll ? scroll_layer_get_content_offset(s_scroll) : GPointZero;
   clear_layers();
+  window_set_background_color(s_window, color_bg());
   build(s_window);
   if (s_scroll) {
     GSize content = scroll_layer_get_content_size(s_scroll);
