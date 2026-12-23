@@ -46,9 +46,9 @@ static int add_rows(void) { return s_mode == TASK_LIST_PROJECT ? 1 : 0; }
 // A project's tasks arrive grouped by Todoist section (unsectioned first). The
 // list below the add row is a flat mix of task rows and a header row before each
 // section's first task, so the row map below is what turns a menu row into a
-// task. Entries >= 0 are task indexes; a header is stored as -section. Headers
-// can't be selected: the selection steps over them (selection_will_change).
-#define SECTION_ROW_H 26
+// task. Entries >= 0 are task indexes; a header is stored as -section. Select or
+// a tap on a header folds its section: the tasks get no rows then.
+#define SECTION_ROW_H 32
 static int16_t s_rows[MAX_TASKS + MAX_SECTIONS];
 static int     s_row_count = 0;
 
@@ -60,6 +60,7 @@ static void rebuild_rows(void) {
     int sec = (s_mode == TASK_LIST_PROJECT) ? data_task_section(i) : 0;
     if (sec != prev && sec > 0) { s_rows[s_row_count++] = (int16_t)-sec; }
     prev = sec;
+    if (data_section_collapsed(sec)) { continue; }
     s_rows[s_row_count++] = (int16_t)i;
   }
 }
@@ -400,14 +401,37 @@ static void draw_task_row(GContext *ctx, const Layer *cell, Task *t) {
   graphics_draw_round_rect(ctx, GRect(b.origin.x + 10, b.size.h / 2 - 8, 16, 16), 3);
 }
 
-// A section header: the name in small bold accent text over a hairline, like
-// the section titles in Todoist. Never highlighted (the selection skips it).
+// A section header: a triangle in the checkbox column (down = open, right =
+// folded) and the name in small bold accent text over a hairline, like the
+// section titles in Todoist. A folded one shows how many tasks it holds.
 static void draw_section_row(GContext *ctx, const Layer *cell, int section) {
   GRect b = theme_row_bounds(cell);
-  graphics_context_set_text_color(ctx, theme_accent_text());
-  graphics_draw_text(ctx, data_section_name(section), fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD),
-                     GRect(b.origin.x + 10, 1, b.size.w - 16, 22),
+  bool hl = menu_cell_layer_is_highlighted(cell);
+  bool collapsed = data_section_collapsed(section);
+  GFont font = fonts_get_system_font(FONT_KEY_GOTHIC_18_BOLD);
+  GColor c = theme_row_accent(hl);
+
+  graphics_context_set_stroke_color(ctx, c);
+  int cx = b.origin.x + 18, cy = b.size.h / 2;
+  for (int i = 0; i < 6; i++) {
+    if (collapsed) { graphics_draw_line(ctx, GPoint(cx - 3 + i, cy - 5 + i), GPoint(cx - 3 + i, cy + 5 - i)); }
+    else           { graphics_draw_line(ctx, GPoint(cx - 5 + i, cy - 2 + i), GPoint(cx + 5 - i, cy - 2 + i)); }
+  }
+
+  int count_w = 0;
+  graphics_context_set_text_color(ctx, c);
+  if (collapsed) {
+    char buf[6];
+    snprintf(buf, sizeof(buf), "%d", data_section_task_count(section));
+    count_w = graphics_text_layout_get_content_size(
+        buf, font, GRect(0, 0, 40, 22), GTextOverflowModeFill, GTextAlignmentLeft).w + 8;
+    graphics_draw_text(ctx, buf, font, GRect(b.origin.x + b.size.w - 6 - count_w, 4, count_w, 22),
+                       GTextOverflowModeFill, GTextAlignmentRight, NULL);
+  }
+  graphics_draw_text(ctx, data_section_name(section), font,
+                     GRect(b.origin.x + 34, 4, b.size.w - 40 - count_w, 22),
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  if (hl) { return; }
   graphics_context_set_stroke_color(ctx, PBL_IF_COLOR_ELSE(GColorLightGray, GColorBlack));
   graphics_draw_line(ctx, GPoint(b.origin.x + 10, b.size.h - 2),
                      GPoint(b.origin.x + b.size.w - 6, b.size.h - 2));
@@ -464,6 +488,14 @@ static void select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
     return;
   }
   if (data_task_count() == 0) return;
+  int sec = header_section_of_row(ci->row);
+  if (sec) {
+    bool collapsed = !data_section_collapsed(sec);
+    data_set_section_collapsed(sec, collapsed);
+    config_save_section(s_project_id, data_section_id(sec), collapsed);
+    menu_layer_reload_data(s_menu);   // the header keeps its row, so the selection stays on it
+    return;
+  }
   int trow = task_index_of_row(ci->row);
   Task *t = data_task(trow);
   if (!t || !t->id[0]) return;
@@ -536,38 +568,6 @@ static void marquee_stop(void) {
   s_marq_pause = 0;
 }
 
-// The nearest selectable row to `row`, looking in direction `dir` first: a
-// section header is stepped over, towards where the selection was heading.
-static int selectable_row(int row, int dir) {
-  int n = get_num_rows(s_menu, 0, NULL);
-  if (!header_section_of_row(row)) return row;
-  for (int r = row + dir; r >= 0 && r < n; r += dir) {
-    if (!header_section_of_row(r)) return r;
-  }
-  for (int r = row - dir; r >= 0 && r < n; r -= dir) {
-    if (!header_section_of_row(r)) return r;
-  }
-  return row;
-}
-
-static void selection_will_change(MenuLayer *ml, MenuIndex *new_index, MenuIndex old, void *ctx) {
-  if (!list_ready() || data_task_count() == 0) return;
-  int dir = new_index->row >= old.row ? 1 : -1;
-  int row = selectable_row(new_index->row, dir);
-  // Down past the last task, or up onto a header with nothing above it: stay put.
-  new_index->row = header_section_of_row(row) ? old.row : (uint16_t)row;
-}
-
-// After the list changed under the selection (a ticked-off task dropped out),
-// it can sit on a header: move it to the task below, or above at the end.
-static void fix_selection(void) {
-  if (!s_menu || !list_ready() || data_task_count() == 0) return;
-  MenuIndex mi = menu_layer_get_selected_index(s_menu);
-  if (!header_section_of_row(mi.row)) return;
-  int row = selectable_row(mi.row, 1);
-  menu_layer_set_selected_index(s_menu, MenuIndex(0, (uint16_t)row), MenuRowAlignNone, false);
-}
-
 static void selection_changed(MenuLayer *ml, MenuIndex now, MenuIndex old, void *ctx) {
   s_marq_offset = 0;
   s_marq_pause = MARQ_PAUSE;
@@ -600,7 +600,6 @@ static void touch_settled(void) {
   int row = touch_nav_row_at(s_menu, GPoint(frame.size.w / 2, frame.origin.y + frame.size.h / 2),
                              get_num_rows(s_menu, 0, NULL), get_cell_height);
   if (row >= 0) {
-    row = selectable_row(row, 1);
     menu_layer_set_selected_index(s_menu, MenuIndex(0, (uint16_t)row), MenuRowAlignNone, false);
     // MenuRowAlignNone does not scroll, and without a scroll the menu never
     // repaints — the highlight would stay invisible until the next button press.
@@ -618,7 +617,7 @@ void task_list_handle_touch(const TouchEvent *event) {
   switch (touch_nav_feed(menu_layer_get_scroll_layer(s_menu), event, &point)) {
     case TOUCH_NAV_TAP: {
       int row = touch_nav_row_at(s_menu, point, get_num_rows(s_menu, 0, NULL), get_cell_height);
-      if (row < 0 || header_section_of_row(row)) { return; }
+      if (row < 0) { return; }
       MenuIndex index = MenuIndex(0, (uint16_t)row);
       menu_layer_set_selected_index(s_menu, index, MenuRowAlignNone, false);
       select_click(s_menu, &index, NULL);
@@ -654,7 +653,7 @@ void task_list_handle_touch(const TouchEvent *event) {
 static void tap_at(GPoint point) {
   if (!s_menu || touch_tap_action_just_ran()) { return; }
   int row = touch_nav_row_at(s_menu, point, get_num_rows(s_menu, 0, NULL), get_cell_height);
-  if (row < 0 || header_section_of_row(row)) { return; }
+  if (row < 0) { return; }
   MenuIndex index = MenuIndex(0, (uint16_t)row);
   menu_layer_set_selected_index(s_menu, index, MenuRowAlignNone, false);
   select_click(s_menu, &index, NULL);
@@ -674,7 +673,6 @@ static void window_load(Window *window) {
     .select_click = select_click,
     .select_long_click = select_long_click,
     .selection_changed = selection_changed,
-    .selection_will_change = selection_will_change,
   });
   menu_layer_set_normal_colors(s_menu, GColorWhite, GColorBlack);
   menu_layer_set_highlight_colors(s_menu, theme_highlight_bg(), theme_row_fg(true));
@@ -755,7 +753,6 @@ void task_list_push(const char *list_id, const char *title, TaskListMode mode) {
 
 void task_list_reload(void) {
   if (s_menu) menu_layer_reload_data(s_menu);
-  fix_selection();
   update_refresh_bar();
 }
 

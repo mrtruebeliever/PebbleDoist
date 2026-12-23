@@ -35,7 +35,10 @@ stays on the phone and is never sent to the watch.
   (e.g. `Work · Review the quote`). Each task row shows its **due date** on a line under the title.
 - **Sections** — a list's tasks are grouped under their Todoist **section** headers, in
   Todoist's order: tasks without a section first, then each section that has open tasks.
-  The selection steps over the headers.
+  **Select** or a tap on a header folds the section, leaving its name and the number of tasks;
+  your phone remembers it per section. Whether sections start open or folded is a setting.
+- **Order of the lists** — as arranged in Todoist (inbox first, sublists under their parent),
+  alphabetical, or most open tasks first.
 - **Labels** — open **Labels** to browse your Todoist labels; pick one to see every task
   carrying it, across all your lists.
 - **Details** — select a task → **Details** to read its full title, deadline, **description**
@@ -73,7 +76,8 @@ stays on the phone and is never sent to the watch.
 - **Timeline pins** *(optional)* — turn on **Show on timeline** in the phone settings and
   your tasks due in the next few days appear as pins on the Pebble timeline, each with a
   reminder that buzzes at the deadline. Completing, deleting or rescheduling a task clears
-  or moves its pin automatically.
+  or moves its pin automatically. Tasks with a date but no time are pinned at 8:00; turn off
+  **Include tasks without a time** to leave those out.
 
 The Todoist API token lives **only on your phone** (Clay settings) and is never sent
 to the watch.
@@ -132,6 +136,8 @@ stalling under WSL2.
   ACK, so the inbox never overflows; a task's description + labels are fetched separately when
   its detail view opens. When enabled, it also pushes timeline pins to the Rebble timeline web
   API (`getTimelineToken` → `PUT`/`DELETE /v1/user/pins/{id}`), keyed by task id.
+- `src/pkjs/due.js` (reading a due date), `projects.js` (order of the lists), `sections.js`
+  (which sections are folded, kept on the phone) — tests in `tools/test/`, run with `node`.
 - `src/pkjs/i18n.js` — translations and the Clay settings page; the list checkboxes are
   generated at runtime from your live Todoist lists.
 - `src/c/` — `data` (fixed arrays + the on-demand detail buffer), `config` (AppMessage

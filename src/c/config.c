@@ -33,9 +33,19 @@ static char s_default_proj_name[PROJ_NAME_LEN] = "";
 // Which task list the watch last asked for, and the record totals announced by
 // the head of the current project/task streams. Used to persist a list's cache
 // exactly once, when its final record has arrived (-1 = no stream in flight).
-static char s_req_task_list[PROJ_ID_LEN] = "";
+static char s_req_task_list[LIST_ID_LEN] = "";
+static bool s_req_task_waiting = false;   // the outbox was busy; ask again once it is free
 static int  s_proj_total = -1;
 static int  s_task_total = -1;
+
+// Section toggles the phone does not have yet, oldest first.
+typedef struct {
+  char project_id[PROJ_ID_LEN];
+  char section_id[SECTION_ID_LEN];
+  bool collapsed;
+} SectionToggle;
+static SectionToggle s_toggles[MAX_SECTIONS];
+static int           s_toggle_count = 0;
 
 // Maps the watch's system locale (e.g. "en_US", "nl_NL") to a UI language.
 static int detect_locale_lang(void) {
@@ -280,7 +290,18 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
     data_clear_tasks();
     s_task_total = tuple_int(t);
     Tuple *ts = dict_find(iter, MESSAGE_KEY_TASK_SECTIONS);
-    data_set_sections(ts ? ts->value->cstring : "");
+    Tuple *ti = dict_find(iter, MESSAGE_KEY_SECTION_IDS);
+    Tuple *tc = dict_find(iter, MESSAGE_KEY_SECTION_STATES);
+    data_set_sections(ts ? ts->value->cstring : "", ti ? ti->value->cstring : "",
+                      tc ? tc->value->cstring : "");
+    // A toggle still on its way to the phone is newer than what it just sent.
+    for (int s = 1; s <= data_section_count(); s++) {
+      for (int i = 0; i < s_toggle_count; i++) {
+        if (strcmp(s_toggles[i].section_id, data_section_id(s)) == 0) {
+          data_set_section_collapsed(s, s_toggles[i].collapsed);
+        }
+      }
+    }
   }
   // Label list head — reset; items follow. Labels are a transient view (not cached).
   if ((t = dict_find(iter, MESSAGE_KEY_LABEL_COUNT))) {
@@ -320,11 +341,14 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
 
 void config_request_tasks(const char *project_id) {
   // Remember which list this stream belongs to so its completion can be cached.
-  strncpy(s_req_task_list, project_id ? project_id : "", sizeof(s_req_task_list) - 1);
-  s_req_task_list[sizeof(s_req_task_list) - 1] = '\0';
+  if (project_id != s_req_task_list) {   // the same buffer when asking again
+    strncpy(s_req_task_list, project_id ? project_id : "", sizeof(s_req_task_list) - 1);
+    s_req_task_list[sizeof(s_req_task_list) - 1] = '\0';
+  }
 
   DictionaryIterator *out;
-  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  s_req_task_waiting = app_message_outbox_begin(&out) != APP_MSG_OK;
+  if (s_req_task_waiting) return;
   int one = 1;
   dict_write_int(out, MESSAGE_KEY_REQUEST_TASKS, &one, sizeof(int), true);
   dict_write_cstring(out, MESSAGE_KEY_PROJECT_ID, project_id ? project_id : "");
@@ -374,6 +398,68 @@ void config_delete_task(const char *task_id) {
   if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
   dict_write_cstring(out, MESSAGE_KEY_DELETE_TASK, task_id ? task_id : "");
   app_message_outbox_send();
+}
+
+// Sends the oldest waiting toggle. When the outbox is busy it stays queued: the
+// message in the way calls config_outbox_sent or _failed when it is done.
+static void send_toggle(void) {
+  DictionaryIterator *out;
+  if (s_toggle_count == 0 || app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  int state = s_toggles[0].collapsed ? 1 : 0;
+  dict_write_cstring(out, MESSAGE_KEY_SECTION_ID, s_toggles[0].section_id);
+  dict_write_cstring(out, MESSAGE_KEY_PROJECT_ID, s_toggles[0].project_id);
+  dict_write_int(out, MESSAGE_KEY_SECTION_COLLAPSED, &state, sizeof(int), true);
+  app_message_outbox_send();
+}
+
+static void drop_toggle(int i) {
+  s_toggle_count--;
+  for (; i < s_toggle_count; i++) s_toggles[i] = s_toggles[i + 1];
+}
+
+void config_save_section(const char *project_id, const char *section_id, bool collapsed) {
+  if (!section_id || !section_id[0]) return;
+  int i = 0;
+  while (i < s_toggle_count && strcmp(s_toggles[i].section_id, section_id) != 0) i++;
+  if (i == MAX_SECTIONS) { drop_toggle(0); i--; }
+  SectionToggle *t = &s_toggles[i];
+  if (i == s_toggle_count) {
+    memset(t, 0, sizeof(*t));
+    strncpy(t->project_id, project_id ? project_id : "", sizeof(t->project_id) - 1);
+    strncpy(t->section_id, section_id, sizeof(t->section_id) - 1);
+    s_toggle_count++;
+  }
+  t->collapsed = collapsed;
+  send_toggle();
+}
+
+// What had to wait for the outbox, most urgent first.
+static void outbox_next(void) {
+  if (s_req_task_waiting) { config_request_tasks(s_req_task_list); }
+  else { send_toggle(); }
+}
+
+void config_outbox_sent(DictionaryIterator *iter, void *context) {
+  Tuple *id = dict_find(iter, MESSAGE_KEY_SECTION_ID);
+  Tuple *state = dict_find(iter, MESSAGE_KEY_SECTION_COLLAPSED);
+  if (id && state) {
+    for (int i = 0; i < s_toggle_count; i++) {
+      // Toggled again in the meantime: then the newer state still has to go.
+      if (strcmp(s_toggles[i].section_id, id->value->cstring) == 0 &&
+          s_toggles[i].collapsed == (tuple_int(state) != 0)) {
+        drop_toggle(i);
+        break;
+      }
+    }
+  }
+  outbox_next();
+}
+
+bool config_outbox_failed(DictionaryIterator *iter) {
+  bool toggle = dict_find(iter, MESSAGE_KEY_SECTION_ID) != NULL;
+  // A failed toggle waits for the next message rather than retry in a loop.
+  if (!toggle || s_req_task_waiting) { outbox_next(); }
+  return toggle;
 }
 
 void config_request_refresh(void) {

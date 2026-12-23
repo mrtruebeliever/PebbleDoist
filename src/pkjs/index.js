@@ -1,6 +1,9 @@
 var Clay = require('@rebble/clay');
 var buildConfig = require('./i18n').buildConfig;
 var keys = require('message_keys');
+var parseDue = require('./due').parseDue;
+var projects = require('./projects');
+var sectionState = require('./sections');
 
 // LANG stores the raw setting: '255' = Automatic (follow watch locale), or '0'..'4'.
 function getLangRaw() { var v = localStorage.getItem('LANG'); return (v == null || v === '') ? '255' : v; }
@@ -58,6 +61,18 @@ function getFontSize() {
 function getQuickComplete() { return localStorage.getItem('QUICK_COMPLETE') === '1'; }
 function getDoneSound() { return localStorage.getItem('DONE_SOUND') === '1'; }
 
+// Order of the project list (see projects.js). Default: as in Todoist.
+function getProjectSort() {
+  var v = parseInt(localStorage.getItem('PROJECT_SORT'), 10);
+  return (v >= 0 && v <= 2) ? v : projects.SORT_TODOIST;
+}
+// All projects as Todoist last ordered them. Separate from ALL_PROJECTS, which
+// has to stay in the order the open settings page was built with.
+function getTodoistOrder() {
+  try { return JSON.parse(localStorage.getItem('PROJ_ORDER') || '[]'); }
+  catch (e) { return []; }
+}
+
 function getStartView() { return parseInt(localStorage.getItem('START_VIEW') || '0', 10) || 0; }
 function getDefId() { return localStorage.getItem('DEF_ID') || ''; }
 function getDefName() { return localStorage.getItem('DEF_NAME') || ''; }
@@ -108,6 +123,16 @@ function apiPost(path, body, cb) {
   request('POST', path, body, function (ok, status, data) { cb(ok, data); });
 }
 
+// Fetches all projects and remembers Todoist's order; cb(listOrNull).
+function fetchProjects(cb) {
+  apiGetList('/projects?limit=200', function (raw) {
+    if (raw === null) { cb(null); return; }
+    var order = projects.todoistOrder(raw);
+    localStorage.setItem('PROJ_ORDER', JSON.stringify(order));
+    cb(order);
+  });
+}
+
 // Fetches the "today | overdue" tasks, tolerant of either v1 filter form.
 function getTodayTasks(cb) {
   var q = encodeURIComponent('today | overdue');
@@ -130,8 +155,8 @@ function sendLoad(state) {
 
 // Streams the project list one message at a time, advancing on each ACK.
 // `todayCount` (null if unknown) rides along for the launcher glance.
-function streamProjects(projects, todayCount) {
-  var count = Math.min(projects.length, MAX_PROJECTS);
+function streamProjects(list, todayCount) {
+  var count = Math.min(list.length, MAX_PROJECTS);
   var head = {};
   head[keys.PROJ_COUNT] = count;
   head[keys.LOAD_STATE] = LOAD_OK;
@@ -140,7 +165,7 @@ function streamProjects(projects, todayCount) {
     var i = 0;
     function next() {
       if (i >= count) return;
-      var p = projects[i];
+      var p = list[i];
       var msg = {};
       msg[keys.PROJ_INDEX] = i;
       msg[keys.PROJ_ID] = String(p.id);
@@ -155,18 +180,23 @@ function streamProjects(projects, todayCount) {
 
 // Streams the task list one message at a time, advancing on each ACK.
 // `todayCount` is set only for the Vandaag list, so the glance follows it.
-// `sectionNames` (project lists only) rides on the head; each task then carries
-// its 1-based index into it, or nothing when it has no section.
-function streamTasks(tasks, todayCount, sectionNames) {
+// `sections` ([{id, name}], project lists only) rides on the head, with a 0 or 1
+// per section for folded; each task then carries its 1-based index into it, or
+// nothing when it has no section.
+function streamTasks(tasks, todayCount, sections) {
   var count = Math.min(tasks.length, MAX_TASKS);
   var head = {};
   head[keys.TASK_COUNT] = count;
   head[keys.LOAD_STATE] = LOAD_OK;
   if (todayCount !== undefined) { head[keys.TODAY_COUNT] = todayCount; }
-  if (sectionNames && sectionNames.length) {
-    head[keys.TASK_SECTIONS] = sectionNames.map(function (n) {
-      return String(n).replace(/\n/g, ' ').substring(0, 31);
+  if (sections && sections.length) {
+    head[keys.TASK_SECTIONS] = sections.map(function (s) {
+      return s.name.replace(/\n/g, ' ').substring(0, 31);
     }).join('\n');
+    head[keys.SECTION_IDS] = sections.map(function (s) { return s.id; }).join('\n');
+    head[keys.SECTION_STATES] = sections.map(function (s) {
+      return sectionState.isCollapsed(s.id) ? '1' : '0';
+    }).join('');
   }
   Pebble.sendAppMessage(head, function () {
     var i = 0;
@@ -223,13 +253,22 @@ function loadProjects() {
   var out = [];
   var failures = 0;
   var i = 0;
+  // Todoist's order can change at any time, so it is fetched alongside the
+  // counts; if that fails the last known order is used.
+  var sort = getProjectSort();
+  var pending = 1;
+  function finish() {
+    if (--pending > 0) { return; }
+    // One more request for the Vandaag count the launcher glance shows.
+    getTodayTasks(function (today) {
+      streamProjects(projects.sortProjects(out, sort, getTodoistOrder()), today ? today.length : null);
+    });
+  }
+  if (sort === projects.SORT_TODOIST) { pending++; fetchProjects(finish); }
   function step() {
     if (i >= sel.length) {
       if (out.length === 0 && failures > 0) { sendLoad(LOAD_ERROR); return; }
-      // One more request for the Vandaag count the launcher glance shows.
-      getTodayTasks(function (today) {
-        streamProjects(out, today ? today.length : null);
-      });
+      finish();
       return;
     }
     var p = sel[i];
@@ -260,16 +299,12 @@ function formatDue(due) {
   if (!due) { return ''; }
   var mon = DUE_MONTHS[localeFor(getPageLang())] || DUE_MONTHS.en;
   function dm(d, mIdx) { return d + ' ' + (mon[mIdx] || ''); }
-  if (due.datetime) {
-    var dt = new Date(due.datetime);
-    if (!isNaN(dt.getTime())) {
-      var hh = ('0' + dt.getHours()).slice(-2), mm = ('0' + dt.getMinutes()).slice(-2);
-      return dm(dt.getDate(), dt.getMonth()) + ' ' + hh + ':' + mm;
-    }
-  }
-  if (due.date) {
-    var p = String(due.date).split('-');
-    if (p.length === 3) { return dm(parseInt(p[2], 10), parseInt(p[1], 10) - 1); }
+  var parsed = parseDue(due);
+  if (parsed) {
+    var dt = parsed.when;
+    var label = dm(dt.getDate(), dt.getMonth());
+    if (!parsed.timed) { return label; }
+    return label + ' ' + ('0' + dt.getHours()).slice(-2) + ':' + ('0' + dt.getMinutes()).slice(-2);
   }
   return String(due.string || '');
 }
@@ -324,14 +359,14 @@ function mapTasks(raw, prefixProject, dropChildren) {
 // Groups a project's tasks the way Todoist shows them: the unsectioned tasks
 // first, then each section in its Todoist order, each group in Todoist's own
 // order (child_order). Sections without open tasks are left out. Returns
-// { tasks, names }, where each task gets `section` = 1-based index into names
-// (0 = none). `sections` null (the fetch failed) leaves the list as it came.
+// { tasks, sections }, where each task gets `section` = 1-based index into
+// sections ([{id, name}]; 0 = none). `sections` null (the fetch failed) leaves the list as it came.
 // Tasks of a section that is unknown, or beyond the watch's MAX_SECTIONS, join
 // the unsectioned group rather than sit under another section's header.
 function groupBySection(tasks, sections) {
   if (!sections) {
     tasks.forEach(function (t) { t.section = 0; });
-    return { tasks: tasks, names: [] };
+    return { tasks: tasks, sections: [] };
   }
   var orderOf = function (o) {
     var v = Number(o.section_order !== undefined ? o.section_order : o.order);
@@ -342,13 +377,13 @@ function groupBySection(tasks, sections) {
   // Number the sections that have tasks, in order, up to the watch's cap.
   var used = {};
   tasks.forEach(function (t) { if (t.sectionId) { used[t.sectionId] = true; } });
-  var names = [];
+  var shown = [];
   var idxOf = {};
   ordered.forEach(function (sec) {
     var id = String(sec.id);
-    if (used[id] && names.length < MAX_SECTIONS) {
-      names.push(String(sec.name || ''));
-      idxOf[id] = names.length;
+    if (used[id] && shown.length < MAX_SECTIONS) {
+      shown.push({ id: id, name: String(sec.name || '') });
+      idxOf[id] = shown.length;
     }
   });
 
@@ -361,7 +396,7 @@ function groupBySection(tasks, sections) {
     if (a.t.order !== b.t.order) { return a.t.order - b.t.order; }
     return a.i - b.i;
   });
-  return { tasks: rows.map(function (r) { return r.t; }), names: names };
+  return { tasks: rows.map(function (r) { return r.t; }), sections: shown };
 }
 
 var LABEL_PREFIX = 'label:';
@@ -405,8 +440,11 @@ function loadTasks(projectId) {
       if (--pending > 0) { return; }
       if (rawTasks === null) { sendLoad(LOAD_ERROR); return; }
       taskCache[projectId] = rawTasks;
+      if (sections) {
+        sectionState.prune(projectId, sections.map(function (s) { return String(s.id); }));
+      }
       var g = groupBySection(mapTasks(rawTasks, false, true), sections);
-      streamTasks(g.tasks, undefined, g.names);
+      streamTasks(g.tasks, undefined, g.sections);
     };
     apiGetList('/tasks?project_id=' + encodeURIComponent(projectId) + '&limit=200',
       function (list) { rawTasks = list; finish(); });
@@ -620,6 +658,8 @@ var TL_COLOR = '#E44332';  // Todoist red
 var s_tlToken = null;      // per-session cache of the timeline token
 
 function getTimelineEnabled() { return localStorage.getItem('TL_ENABLED') === '1'; }
+// Whether tasks with a date but no time get a pin and a reminder too. Default on.
+function getTimelineAllDay() { return localStorage.getItem('TL_ALLDAY') !== '0'; }
 // Map of { pinId: signature } for the pins we currently have on the timeline,
 // so a sync can diff and only PUT changed pins / DELETE removed ones.
 function getPinMap() { try { return JSON.parse(localStorage.getItem('TL_PINS') || '{}'); } catch (e) { return {}; } }
@@ -649,21 +689,14 @@ function tlRequest(method, id, body, cb) {
   });
 }
 
-// A task's pin time as a Date: its due datetime, or all-day due at TL_ALLDAY_HOUR
-// local. Null if the task has no usable due date.
-function taskPinTime(t) {
-  var due = t.due;
-  if (!due) { return null; }
-  if (due.datetime) { var d = new Date(due.datetime); return isNaN(d.getTime()) ? null : d; }
-  if (due.date) {
-    var p = String(due.date).split('-');
-    if (p.length === 3) {
-      var d2 = new Date(parseInt(p[0], 10), parseInt(p[1], 10) - 1, parseInt(p[2], 10),
-                        TL_ALLDAY_HOUR, 0, 0);
-      return isNaN(d2.getTime()) ? null : d2;
-    }
-  }
-  return null;
+// A task's pin time as a Date: its due time, or TL_ALLDAY_HOUR local for a
+// whole-day task. Null if the task should not get a pin: no usable due date, or
+// no time while whole-day tasks are turned off.
+function taskPinTime(t, allDay) {
+  var parsed = parseDue(t.due);
+  if (!parsed || (!parsed.timed && !allDay)) { return null; }
+  if (!parsed.timed) { parsed.when.setHours(TL_ALLDAY_HOUR, 0, 0, 0); }
+  return parsed.when;
 }
 
 // Reconciles the timeline with the current upcoming tasks. When the feature is
@@ -686,6 +719,7 @@ function syncTimeline() {
   var selNames = {};
   sel.forEach(function (p) { selNames[p.id] = p.name; });
 
+  var allDay = getTimelineAllDay();
   var now = Date.now();
   var dayStart = new Date(); dayStart.setHours(0, 0, 0, 0);
   var windowStart = dayStart.getTime();
@@ -703,7 +737,7 @@ function syncTimeline() {
       var t = tasks[i];
       var pid = String(t.project_id);
       if (!(pid in selNames)) { continue; }
-      var when = taskPinTime(t);
+      var when = taskPinTime(t, allDay);
       if (!when) { continue; }
       var ms = when.getTime();
       if (ms < windowStart || ms >= windowEnd) { continue; }
@@ -764,6 +798,8 @@ Pebble.addEventListener('appmessage', function (e) {
     loadProjects();
   } else if (d.REQUEST_TASKS !== undefined) {
     loadTasks(String(d.PROJECT_ID || ''));
+  } else if (d.SECTION_ID !== undefined) {
+    sectionState.setCollapsed(String(d.SECTION_ID), String(d.PROJECT_ID || ''), !!d.SECTION_COLLAPSED);
   } else if (d.REQUEST_LABELS !== undefined) {
     loadLabels();
   } else if (d.REQUEST_TASK_DETAIL !== undefined) {
@@ -781,18 +817,22 @@ Pebble.addEventListener('appmessage', function (e) {
 
 // Rebuild the settings page with the live project list, then open it.
 Pebble.addEventListener('showConfiguration', function () {
+  // Clay prefers the values it saved itself over the ones in the config, and it
+  // saves the project ticks by position: as soon as the list has another order
+  // or a new project, the wrong ones are ticked. settingsSnapshot() has it all.
+  localStorage.removeItem('clay-settings');
   var token = getToken();
   if (!token) {
     clay = new Clay(buildConfig(getPageLang(), null, settingsSnapshot()), null, { autoHandleEvents: false });
     Pebble.openURL(clay.generateUrl());
     return;
   }
-  apiGetList('/projects?limit=200', function (projects) {
-    if (projects) {
-      console.log('showConfig: fetched ' + projects.length + ' projects');
-      localStorage.setItem('ALL_PROJECTS', JSON.stringify(projects.map(function (p) {
-        return { id: String(p.id), name: String(p.name) };
-      })));
+  fetchProjects(function (order) {
+    if (order) {
+      console.log('showConfig: fetched ' + order.length + ' projects');
+      // The page knows no task counts, so "most tasks" shows Todoist's order here.
+      localStorage.setItem('ALL_PROJECTS', JSON.stringify(
+        projects.sortProjects(order, getProjectSort(), order)));
     } else {
       console.log('showConfig: GET /projects failed (token invalid or no network?)');
     }
@@ -813,7 +853,10 @@ function settingsSnapshot() {
     doneSound: getDoneSound(),
     startView: getStartView(),
     defId: getDefId(),
-    tlEnabled: getTimelineEnabled()
+    tlEnabled: getTimelineEnabled(),
+    tlAllDay: getTimelineAllDay(),
+    projectSort: getProjectSort(),
+    sectionsCollapsed: sectionState.getDefault()
   };
 }
 
@@ -868,6 +911,13 @@ Pebble.addEventListener('webviewclosed', function (e) {
   localStorage.setItem('DEF_ID', defId);
   localStorage.setItem('DEF_NAME', defName);
   localStorage.setItem('TL_ENABLED', tlEnabled ? '1' : '0');
+  // Not on the page until there is a project list: then leave them as they are.
+  var tlAllDay = pick('TIMELINE_ALLDAY');
+  if (tlAllDay !== undefined) { localStorage.setItem('TL_ALLDAY', tlAllDay ? '1' : '0'); }
+  var projectSort = parseInt(pick('PROJECT_SORT'), 10);
+  if (!isNaN(projectSort)) { localStorage.setItem('PROJECT_SORT', String(projectSort)); }
+  var sectionsCollapsed = pick('SECTIONS_COLLAPSED');
+  if (sectionsCollapsed !== undefined) { sectionState.setDefault(!!sectionsCollapsed); }
 
   // Language, text size + quick-launch settings go to the watch (persisted there);
   // the token never does.

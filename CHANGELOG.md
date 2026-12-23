@@ -4,6 +4,32 @@ All notable changes to PebbleDoist are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.9.0] - 2026-12-23
+
+### Added
+- **Fold sections.** Select or a tap on a section header folds it, leaving its
+  name and the number of tasks; again opens it. The phone remembers it per
+  section. New setting **Collapse sections** for how sections start out (default:
+  open); changing it applies to all sections again. Headers can now be selected.
+- **Order of the projects** (phone settings): as in Todoist, alphabetical, or most
+  tasks first. The settings page lists the projects in the same order.
+- **Include tasks without a time** (phone settings, on by default): turn it off to
+  keep tasks with only a date off the timeline, pins and reminders alike
+  ([#1](https://github.com/mrtruebeliever/PebbleDoist/issues/1)).
+- The app declares which permissions it needs and why, so the phone can ask up
+  front.
+
+### Changed
+- "As in Todoist" is the default order: inbox first, subprojects under their
+  parent. Before, projects came in whatever order Todoist's API returned them.
+
+### Fixed
+- **Tasks with a time** got no pin at that time; they were treated as whole-day
+  tasks and pinned at 8:00. Their time was missing from the task rows too
+  ([#2](https://github.com/mrtruebeliever/PebbleDoist/issues/2)).
+- The settings page could tick the wrong projects after one was added or moved in
+  Todoist.
+
 ## [1.8.0] - 2026-11-19
 
 ### Added

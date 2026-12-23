@@ -8,6 +8,8 @@ static int     s_task_count = 0;
 static uint8_t s_task_section[MAX_TASKS];
 
 static char    s_sections[MAX_SECTIONS][SECTION_NAME_LEN];
+static char    s_section_ids[MAX_SECTIONS][SECTION_ID_LEN];
+static bool    s_section_collapsed[MAX_SECTIONS];
 static int     s_section_count = 0;
 
 static Label   s_labels[MAX_LABELS];
@@ -122,26 +124,58 @@ bool data_remove_task_by_id(const char *id) {
 
 int data_section_count(void) { return s_section_count; }
 
-void data_set_sections(const char *joined) {
-  s_section_count = 0;
-  memset(s_sections, 0, sizeof(s_sections));
-  if (!joined || !joined[0]) return;
+// Splits '\n'-separated text over `rows` strings of `size` bytes; returns how many.
+static int split_lines(const char *joined, char *out, int rows, size_t size) {
+  memset(out, 0, rows * size);
+  if (!joined || !joined[0]) return 0;
+  int n = 0;
   const char *p = joined;
-  while (s_section_count < MAX_SECTIONS) {
+  while (n < rows) {
     const char *end = strchr(p, '\n');
     size_t len = end ? (size_t)(end - p) : strlen(p);
-    if (len > SECTION_NAME_LEN - 1) len = SECTION_NAME_LEN - 1;
-    memcpy(s_sections[s_section_count], p, len);
-    s_sections[s_section_count][len] = '\0';
-    s_section_count++;
+    if (len > size - 1) len = size - 1;
+    memcpy(out + n * size, p, len);
+    n++;
     if (!end) break;
     p = end + 1;
+  }
+  return n;
+}
+
+void data_set_sections(const char *names, const char *ids, const char *states) {
+  s_section_count = split_lines(names, s_sections[0], MAX_SECTIONS, SECTION_NAME_LEN);
+  split_lines(ids, s_section_ids[0], MAX_SECTIONS, SECTION_ID_LEN);
+  size_t n = states ? strlen(states) : 0;
+  for (size_t i = 0; i < MAX_SECTIONS; i++) {
+    s_section_collapsed[i] = i < n && states[i] == '1';
   }
 }
 
 const char *data_section_name(int section) {
   if (section < 1 || section > s_section_count) return "";
   return s_sections[section - 1];
+}
+
+const char *data_section_id(int section) {
+  if (section < 1 || section > s_section_count) return "";
+  return s_section_ids[section - 1];
+}
+
+bool data_section_collapsed(int section) {
+  return section >= 1 && section <= s_section_count && s_section_collapsed[section - 1];
+}
+
+void data_set_section_collapsed(int section, bool collapsed) {
+  if (section < 1 || section > s_section_count) return;
+  s_section_collapsed[section - 1] = collapsed;
+}
+
+int data_section_task_count(int section) {
+  int n = 0;
+  for (int i = 0; i < s_task_count; i++) {
+    if (s_task_section[i] == section) n++;
+  }
+  return n;
 }
 
 int data_task_section(int i) {
