@@ -4,6 +4,7 @@ var keys = require('message_keys');
 var parseDue = require('./due').parseDue;
 var projects = require('./projects');
 var sectionState = require('./sections');
+var closes = require('./closes');
 
 // LANG stores the raw setting: '255' = Automatic (follow watch locale), or '0'..'4'.
 function getLangRaw() { var v = localStorage.getItem('LANG'); return (v == null || v === '') ? '255' : v; }
@@ -26,7 +27,7 @@ var LOAD_UNCONFIGURED = 3;
 
 var MAX_PROJECTS = 16;
 var MAX_TASKS = 64;
-var MAX_SUBTASKS = 12;   // mirrors data.h
+var MAX_SUBTASKS = 24;   // mirrors data.h
 var MAX_SECTIONS = 16;   // mirrors data.h
 var TODAY_ID = 'today';
 
@@ -35,6 +36,11 @@ var TODAY_ID = 'today';
 // clears it on close, so a subtask change can refresh that view too.
 var taskCache = {};
 var current = { projectId: '', detailId: '' };
+
+// Each load of a list or of a detail view gets a number. When a newer one starts,
+// the older stops, so the watch never receives two of them mixed together.
+var listLoad = 0;
+var detailLoad = 0;
 
 // --- Persisted phone-side state ---------------------------------------------
 
@@ -155,6 +161,19 @@ function sendLoad(state) {
   Pebble.sendAppMessage(msg);
 }
 
+// Sends one record of a list, trying again if the watch missed it: it only shows
+// a refreshed list once every record is in.
+function sendRecord(msg, what, done) {
+  var tries = 3;
+  function attempt() {
+    Pebble.sendAppMessage(msg, done, function () {
+      console.log(what + ' send failed');
+      if (--tries > 0) { attempt(); } else { done(); }
+    });
+  }
+  attempt();
+}
+
 // Streams the project list one message at a time, advancing on each ACK.
 // `todayCount` (null if unknown) rides along for the launcher glance.
 function streamProjects(list, todayCount) {
@@ -180,15 +199,17 @@ function streamProjects(list, todayCount) {
   }, function () { console.log('proj head send failed'); });
 }
 
-// Streams the task list one message at a time, advancing on each ACK.
+// Streams the task list `listId` one message at a time, advancing on each ACK,
+// until a newer load than `load` takes over.
 // `todayCount` is set only for the Vandaag list, so the glance follows it.
 // `sections` ([{id, name}], project lists only) rides on the head, with a 0 or 1
 // per section for folded; each task then carries its 1-based index into it, or
 // nothing when it has no section.
-function streamTasks(tasks, todayCount, sections) {
+function streamTasks(load, listId, tasks, todayCount, sections) {
   var count = Math.min(tasks.length, MAX_TASKS);
   var head = {};
   head[keys.TASK_COUNT] = count;
+  head[keys.PROJECT_ID] = listId;
   head[keys.LOAD_STATE] = LOAD_OK;
   if (todayCount !== undefined) { head[keys.TODAY_COUNT] = todayCount; }
   if (sections && sections.length) {
@@ -203,7 +224,7 @@ function streamTasks(tasks, todayCount, sections) {
   Pebble.sendAppMessage(head, function () {
     var i = 0;
     function next() {
-      if (i >= count) return;
+      if (i >= count || load !== listLoad) return;
       var t = tasks[i];
       var msg = {};
       msg[keys.TASK_INDEX] = i;
@@ -213,8 +234,7 @@ function streamTasks(tasks, todayCount, sections) {
       msg[keys.TASK_DONE] = t.done ? 1 : 0;
       if (t.sub) { msg[keys.TASK_SUBCOUNT] = t.sub; }   // omitted when 0 (the watch's default)
       if (t.section) { msg[keys.TASK_SECTION] = t.section; }
-      Pebble.sendAppMessage(msg, function () { i++; next(); },
-        function () { console.log('task ' + i + ' send failed'); i++; next(); });
+      sendRecord(msg, 'task ' + i, function () { i++; next(); });
     }
     next();
   }, function () { console.log('task head send failed'); });
@@ -421,14 +441,17 @@ function loadTasks(projectId) {
   if (!token) { sendLoad(LOAD_UNCONFIGURED); return; }
   current.projectId = projectId;
   sendLoad(LOAD_LOADING);
+  var load = ++listLoad;
 
   var isToday = (projectId === TODAY_ID);
   var isLabel = projectId.indexOf(LABEL_PREFIX) === 0;
   var mixed = isToday || isLabel;   // prefix rows with the project name (cross-project view)
   function done(raw) {
+    if (load !== listLoad) { return; }
+    raw = closer.without(raw);
     if (raw === null) { sendLoad(LOAD_ERROR); return; }
     if (!mixed) { taskCache[projectId] = raw; }
-    streamTasks(mapTasks(raw, mixed, !mixed), isToday ? raw.length : undefined);
+    streamTasks(load, projectId, mapTasks(raw, mixed, !mixed), isToday ? raw.length : undefined);
   }
   if (isToday) {
     getTodayTasks(done);
@@ -439,14 +462,15 @@ function loadTasks(projectId) {
     // headers, never the list.
     var rawTasks, sections, pending = 2;
     var finish = function () {
-      if (--pending > 0) { return; }
+      if (--pending > 0 || load !== listLoad) { return; }
+      rawTasks = closer.without(rawTasks);
       if (rawTasks === null) { sendLoad(LOAD_ERROR); return; }
       taskCache[projectId] = rawTasks;
       if (sections) {
         sectionState.prune(projectId, sections.map(function (s) { return String(s.id); }));
       }
       var g = groupBySection(mapTasks(rawTasks, false, true), sections);
-      streamTasks(g.tasks, undefined, g.sections);
+      streamTasks(load, projectId, g.tasks, undefined, g.sections);
     };
     apiGetList('/tasks?project_id=' + encodeURIComponent(projectId) + '&limit=200',
       function (list) { rawTasks = list; finish(); });
@@ -483,7 +507,7 @@ function getSubtasks(taskId, projectId, cb) {
 
 // Sends the detail head (description + labels + subtask count), then streams the
 // subtasks one message at a time, advancing on each ACK.
-function streamTaskDetail(taskId, desc, labels, subs) {
+function streamTaskDetail(load, taskId, desc, labels, subs) {
   var count = Math.min(subs.length, MAX_SUBTASKS);
   var head = {};
   head[keys.TASK_DETAIL_ID] = String(taskId);
@@ -493,13 +517,12 @@ function streamTaskDetail(taskId, desc, labels, subs) {
   Pebble.sendAppMessage(head, function () {
     var i = 0;
     function next() {
-      if (i >= count) return;
+      if (i >= count || load !== detailLoad) return;
       var msg = {};
       msg[keys.SUB_INDEX] = i;
       msg[keys.SUB_ID] = String(subs[i].id);
       msg[keys.SUB_TITLE] = String(subs[i].content || '').substring(0, 95);
-      Pebble.sendAppMessage(msg, function () { i++; next(); },
-        function () { console.log('subtask ' + i + ' send failed'); i++; next(); });
+      sendRecord(msg, 'subtask ' + i, function () { i++; next(); });
     }
     next();
   }, function () { console.log('detail head send failed'); });
@@ -509,6 +532,7 @@ function streamTaskDetail(taskId, desc, labels, subs) {
 // detail view. Always replies (empty on failure) so the watch stops waiting.
 // An empty id means the watch closed the detail view.
 function sendTaskDetail(taskId) {
+  var load = ++detailLoad;
   if (!taskId) { current.detailId = ''; return; }
   current.detailId = String(taskId);
   request('GET', '/tasks/' + encodeURIComponent(taskId), null, function (ok, status, data) {
@@ -519,7 +543,8 @@ function sendTaskDetail(taskId) {
       projectId = data.project_id ? String(data.project_id) : '';
     }
     getSubtasks(taskId, projectId, function (subs) {
-      streamTaskDetail(taskId, desc, labels, subs);
+      if (load !== detailLoad) { return; }
+      streamTaskDetail(load, taskId, desc, labels, closer.without(subs));
     });
   });
 }
@@ -627,14 +652,19 @@ function addSubtask(parentId, content) {
   });
 }
 
-function closeTask(taskId) {
-  if (!taskId) return;
-  apiPost('/tasks/' + encodeURIComponent(taskId) + '/close', null, function (ok) {
-    // Closing a subtask from the detail view leaves that view open, so refresh it
-    // as well as the list behind it.
-    if (ok) { loadTasks(current.projectId); refreshDetail(); syncTimeline(); }
-    else { sendLoad(LOAD_ERROR); }
-  });
+var closer = closes.create(function (taskId, cb) {
+  apiPost('/tasks/' + encodeURIComponent(taskId) + '/close', null, cb);
+}, function (allOk) {
+  // Closing a subtask from the detail view leaves that view open, so refresh it
+  // as well as the list behind it.
+  if (allOk) { loadTasks(current.projectId); refreshDetail(); }
+  else { sendLoad(LOAD_ERROR); }
+  syncTimeline();
+});
+
+function closeTasks(joined, seq) {
+  // What is loading now still has these tasks; a new load follows.
+  if (closer.add(joined, seq)) { listLoad++; detailLoad++; }
 }
 
 function deleteTask(taskId) {
@@ -811,7 +841,7 @@ Pebble.addEventListener('appmessage', function (e) {
   } else if (d.ADD_SUBTASK !== undefined) {
     addSubtask(String(d.PARENT_ID || ''), String(d.ADD_SUBTASK || ''));
   } else if (d.CLOSE_TASK !== undefined) {
-    closeTask(String(d.CLOSE_TASK));
+    closeTasks(String(d.CLOSE_TASK), d.CLOSE_SEQ);
   } else if (d.DELETE_TASK !== undefined) {
     deleteTask(String(d.DELETE_TASK));
   }

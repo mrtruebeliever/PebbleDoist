@@ -69,16 +69,14 @@ bool cache_load_tasks(const char *list_id) {
   if (n > CACHE_MAX_TODAY) n = CACHE_MAX_TODAY;
 
   data_clear_tasks();
-  int loaded = 0;
+  data_tasks_begin(n);
   for (int i = 0; i < n; i++) {
-    Task *t = data_task(i);
-    if (t && persist_exists(K_TODAY_BASE + i) &&
-        persist_read_data(K_TODAY_BASE + i, t, sizeof(Task)) == (int)sizeof(Task)) {
-      loaded++;
-    } else {
-      break;
-    }
+    Task saved;
+    if (!persist_exists(K_TODAY_BASE + i) ||
+        persist_read_data(K_TODAY_BASE + i, &saved, sizeof(Task)) != (int)sizeof(Task)) break;
+    Task *t = data_task_incoming(i);
+    if (!t) break;
+    *t = saved;
   }
-  data_set_task_count(loaded);
   return true;   // a known (possibly empty) Vandaag cache means "paint now, no spinner"
 }

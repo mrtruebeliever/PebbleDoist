@@ -4,6 +4,25 @@ All notable changes to PebbleDoist are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.10.1] - 2026-12-27
+
+### Changed
+- **Quick-complete: tick several tasks in a row.** Ticked tasks stay where they are, crossed
+  out, and can each be undone. They are completed together after four seconds without a press
+  or a touch, or when you leave the list. Subtasks in the detail view work the same way
+  ([#4](https://github.com/mrtruebeliever/PebbleDoist/issues/4)).
+- The detail view shows up to 24 subtasks (was 12).
+- The app uses less memory: lists only take the room they need.
+
+### Fixed
+- The selection jumped to another task whenever the list refreshed, so the next press could
+  complete the wrong one. It now stays on the same task, and the old rows stay on screen until
+  the new list is complete
+  ([#4](https://github.com/mrtruebeliever/PebbleDoist/issues/4)).
+- Holding Select on a task while another was still being completed could open the menu of the
+  task below it.
+- A completed task could stay open in Todoist when the watch was still sending something else.
+
 ## [1.10.0] - 2026-12-23
 
 ### Added

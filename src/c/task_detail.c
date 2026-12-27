@@ -6,6 +6,7 @@
 #include "i18n.h"
 #include "theme.h"
 #include "touch_nav.h"
+#include "ticks.h"
 #include <pebble.h>
 
 static Window      *s_window = NULL;
@@ -16,6 +17,7 @@ static TextLayer   *s_desc   = NULL;
 static Layer       *s_badges = NULL;
 static Layer       *s_subs   = NULL;
 static bool         s_shown  = false;
+static bool         s_stale  = false;   // something changed while not shown
 
 static char s_title_buf[TASK_TITLE_LEN];
 static char s_due_buf[TASK_DUE_LEN + 24];   // "<Due label>: " + due text
@@ -91,9 +93,8 @@ static void badges_update(Layer *layer, GContext *ctx) {
 // --- Subtasks ----------------------------------------------------------------
 // Todoist subtasks are tasks with a parent. The phone keeps them out of the task
 // list and streams the open ones here instead, so a task's children live in one
-// place. A row can be ticked off (by tap, or from the Select menu); like the
-// task list's quick-complete, the completion is only sent to the server once a
-// short undo window elapses, so a mis-tap costs nothing.
+// place. A row can be ticked off (by tap, or from the Select menu); it then waits,
+// ticked, like in the task list (ticks.h), so a mis-tap costs nothing.
 
 #define SUB_HEADER_H  28   // separator + section header above the rows
 #define SUB_ROW_PAD    5
@@ -103,10 +104,6 @@ static void badges_update(Layer *layer, GContext *ctx) {
 // to the full width so the highlight can reach the bezel, and the rows keep
 // their place at the page margin.
 #define SUBS_OX       PBL_IF_ROUND_ELSE(28, 0)
-
-static char      s_sub_pending[TASK_ID_LEN] = "";
-static AppTimer *s_sub_timer = NULL;
-#define SUB_UNDO_WINDOW_MS 3000
 
 // Which subtask the buttons are on: -1 while reading the text above (Up/Down
 // page through it), 0.. once the list has been entered. Select ticks the
@@ -142,7 +139,7 @@ static int render_subtasks(GContext *ctx, int ox, int oy, int width, bool draw) 
     Subtask *s = data_subtask(i);
     if (!s) { continue; }
 
-    bool pending = (s_sub_pending[0] && strcmp(s_sub_pending, s->id) == 0);
+    bool pending = ticks_has(s->id);
     int hint_w = 0;
     if (pending) {
       GSize hs = graphics_text_layout_get_content_size(
@@ -175,7 +172,7 @@ static int render_subtasks(GContext *ctx, int ox, int oy, int width, bool draw) 
         graphics_fill_rect(ctx, GRect(ox - 3, ry, width + 6, rh), 3, GCornersAll);
 #endif
       }
-      GColor ink = (s->done && !focused) ? theme_row_dim(false) : theme_row_fg(focused);
+      GColor ink = (pending && !focused) ? theme_row_dim(false) : theme_row_fg(focused);
       graphics_context_set_text_color(ctx, ink);
       graphics_draw_text(ctx, s->title, font,
                          GRect(ox + SUB_TEXT_X, ry + SUB_ROW_PAD - 3, text_w, ts.h + 4),
@@ -183,12 +180,10 @@ static int render_subtasks(GContext *ctx, int ox, int oy, int width, bool draw) 
 
       graphics_context_set_stroke_color(ctx, ink);
       graphics_draw_round_rect(ctx, GRect(ox, box_y, SUB_BOX, SUB_BOX), 3);
-      if (s->done) {
+      if (pending) {
         // Tick inside the box.
         graphics_draw_line(ctx, GPoint(ox + 3, box_y + 7), GPoint(ox + 6, box_y + 10));
         graphics_draw_line(ctx, GPoint(ox + 6, box_y + 10), GPoint(ox + 11, box_y + 3));
-      }
-      if (pending) {
         graphics_context_set_text_color(ctx, theme_row_accent(focused));
         graphics_draw_text(ctx, i18n(STR_UNDO), hint_font,
                            GRect(ox + width - hint_w, ry + SUB_ROW_PAD - 1, hint_w, 18),
@@ -205,46 +200,62 @@ static void subs_update(Layer *layer, GContext *ctx) {
   render_subtasks(ctx, SUBS_OX, 0, b.size.w - 2 * SUBS_OX, true);
 }
 
-// Send the pending tick to the server and drop the row (the phone re-fetches the
-// detail afterwards, which reconciles anything else that changed).
-static void sub_pending_commit(void) {
-  if (s_sub_timer) { app_timer_cancel(s_sub_timer); s_sub_timer = NULL; }
-  if (!s_sub_pending[0]) { return; }
-  config_close_task(s_sub_pending);
-  sfx_task_done();
-  data_remove_subtask_by_id(s_sub_pending);
-  s_sub_pending[0] = '\0';
+// Keeps the focus by id, as rows come and go around it.
+static char s_focus_id[TASK_ID_LEN];
+
+static void set_focus(int i) {
+  s_focus = i;
+  Subtask *s = i >= 0 ? data_subtask(i) : NULL;
+  strncpy(s_focus_id, s ? s->id : "", sizeof(s_focus_id) - 1);
+  s_focus_id[sizeof(s_focus_id) - 1] = '\0';
+}
+
+// Back to the row that has the focus, wherever it is now; if it is gone, the one
+// that took its place.
+static void restore_focus(void) {
+  if (s_focus < 0) { return; }
+  int n = data_subtask_count();
+  for (int i = 0; i < n; i++) {
+    if (strcmp(data_subtask(i)->id, s_focus_id) == 0) { s_focus = i; return; }
+  }
+  set_focus(s_focus < n ? s_focus : n - 1);
+}
+
+// Completes every ticked subtask and drops them from the list together (the
+// phone sends the detail again afterwards, which settles anything else that changed).
+static void complete_ticked(void) {
+  if (!ticks_any()) { return; }
+  int n = data_subtask_count();
+  // A focused row that goes makes room for the next one that stays.
+  if (s_focus >= 0) {
+    int f = s_focus;
+    while (f < n && ticks_has(data_subtask(f)->id)) { f++; }
+    if (f == n) {
+      f = s_focus;
+      while (f >= 0 && ticks_has(data_subtask(f)->id)) { f--; }
+    }
+    int row = s_focus;
+    set_focus(f);
+    if (f >= 0) { s_focus = row; }   // the row it leaves, to keep the height on screen
+  }
+  bool any = false;
+  for (int i = 0; i < data_subtask_count(); ) {
+    const char *id = data_subtask(i)->id;
+    if (!ticks_has(id)) { i++; continue; }
+    config_close_task(id);
+    data_remove_subtask_by_id(id);
+    any = true;
+  }
+  ticks_clear();
+  if (any) {
+    config_send_closes();
+    sfx_task_done();
+  }
   task_detail_reload();
 }
 
-// Cancel within the undo window — nothing was sent yet.
-static void sub_pending_undo(void) {
-  if (s_sub_timer) { app_timer_cancel(s_sub_timer); s_sub_timer = NULL; }
-  if (!s_sub_pending[0]) { return; }
-  Subtask *s = data_subtask_by_id(s_sub_pending);
-  if (s) { s->done = false; }
-  s_sub_pending[0] = '\0';
-  task_detail_reload();
-}
-
-static void sub_timer_cb(void *ctx) {
-  s_sub_timer = NULL;   // fired
-  sub_pending_commit();
-}
-
-// Ticks a subtask off, or undoes it when it is the one already pending.
 static void subtask_toggle(const char *id) {
-  if (!id || !id[0]) { return; }
-  if (s_sub_pending[0] && strcmp(s_sub_pending, id) == 0) { sub_pending_undo(); return; }
-  if (s_sub_pending[0]) { sub_pending_commit(); }   // only one pending at a time
-
-  Subtask *s = data_subtask_by_id(id);
-  if (!s) { return; }
-  s->done = true;
-  strncpy(s_sub_pending, id, sizeof(s_sub_pending) - 1);
-  s_sub_pending[sizeof(s_sub_pending) - 1] = '\0';
-  if (s_sub_timer) { app_timer_cancel(s_sub_timer); }
-  s_sub_timer = app_timer_register(SUB_UNDO_WINDOW_MS, sub_timer_cb, NULL);
+  ticks_toggle(id, complete_ticked);
   task_detail_reload();
 }
 
@@ -283,7 +294,7 @@ static void open_detail_menu(void) {
   int open_count = 0;
   for (int i = 0; i < n && open_count < MAX_SUBTASKS; i++) {
     Subtask *s = data_subtask(i);
-    if (s && s->id[0] && !s->done) {
+    if (s && s->id[0] && !ticks_has(s->id)) {
       strncpy(s_menu_ids[open_count], s->id, TASK_ID_LEN - 1);
       s_menu_ids[open_count][TASK_ID_LEN - 1] = '\0';
       open_count++;
@@ -297,7 +308,7 @@ static void open_detail_menu(void) {
     int k = 0;
     for (int i = 0; i < n && k < open_count; i++) {
       Subtask *s = data_subtask(i);
-      if (s && s->id[0] && !s->done) {
+      if (s && s->id[0] && !ticks_has(s->id)) {
         action_menu_level_add_action(lvl, s->title, sub_complete_performed,
                                      (void *)(uintptr_t)k);
         k++;
@@ -341,7 +352,7 @@ static void scroll_to(int offset_y, bool animated) {
 
 // Top edge of a subtask row in content coordinates, or -1.
 static int row_top(int i) {
-  if (!s_subs || i < 0 || i >= data_subtask_count()) { return -1; }
+  if (!s_subs || i < 0 || i >= MAX_SUBTASKS) { return -1; }
   int y = layer_get_frame(s_subs).origin.y + SUB_HEADER_H;
   for (int k = 0; k < i; k++) { y += s_sub_h[k]; }
   return y;
@@ -369,6 +380,7 @@ static void focus_changed(void) {
 
 static void detail_down(ClickRecognizerRef recognizer, void *context) {
   if (!s_scroll) { return; }
+  ticks_restart();
   int n = data_subtask_count();
   int page = visible_h() - 24;
   if (n > 0) {
@@ -378,13 +390,13 @@ static void detail_down(ClickRecognizerRef recognizer, void *context) {
       int top = row_top(0);
       int shown = -scroll_layer_get_content_offset(s_scroll).y;
       if (top >= 0 && top < shown + visible_h()) {
-        s_focus = 0;
+        set_focus(0);
         reveal_row(0);
         focus_changed();
         return;
       }
     } else if (s_focus < n - 1) {
-      s_focus++;
+      set_focus(s_focus + 1);
       reveal_row(s_focus);
       focus_changed();
       return;
@@ -397,15 +409,16 @@ static void detail_down(ClickRecognizerRef recognizer, void *context) {
 
 static void detail_up(ClickRecognizerRef recognizer, void *context) {
   if (!s_scroll) { return; }
+  ticks_restart();
   int page = visible_h() - 24;
   if (s_focus > 0) {
-    s_focus--;
+    set_focus(s_focus - 1);
     reveal_row(s_focus);
     focus_changed();
     return;
   }
   if (s_focus == 0) {
-    s_focus = -1;               // back to reading the text above the list
+    set_focus(-1);              // back to reading the text above the list
     focus_changed();
   }
   scroll_to(scroll_layer_get_content_offset(s_scroll).y + page, true);
@@ -529,10 +542,8 @@ static void build(Window *window) {
     y += badges_h;
   }
 
-  // Subtasks (open ones only — a completed subtask drops off the list). The
-  // list shrinks under the focus when one is ticked off or the phone re-streams,
-  // so keep the focus inside it.
-  if (s_focus >= data_subtask_count()) { s_focus = data_subtask_count() - 1; }
+  // Subtasks (open ones only — a completed subtask drops off the list).
+  restore_focus();
   int subs_h = render_subtasks(NULL, 0, 0, w, false);
   if (subs_h > 0) {
     snprintf(s_sub_hdr, sizeof(s_sub_hdr), "%s (%d)", i18n(STR_SUBTASKS), data_subtask_count());
@@ -591,7 +602,7 @@ void task_detail_handle_touch(const TouchEvent *event) {
       int i = subtask_at(point);
       Subtask *s = (i >= 0) ? data_subtask(i) : NULL;
       if (s && s->id[0]) {
-        s_focus = i;             // buttons carry on from the row just tapped
+        set_focus(i);            // buttons carry on from the row just tapped
         subtask_toggle(s->id);
       }
       break;
@@ -612,7 +623,7 @@ static void tap_at(GPoint point) {
   int i = subtask_at(point);
   Subtask *s = (i >= 0) ? data_subtask(i) : NULL;
   if (s && s->id[0]) {
-    s_focus = i;             // buttons carry on from the row just tapped
+    set_focus(i);            // buttons carry on from the row just tapped
     subtask_toggle(s->id);
   }
 }
@@ -622,6 +633,7 @@ static void window_load(Window *window) {
   build(window);
 #if TOUCH_NAV_SYSTEM_BRIDGE
   touch_tap_attach(window, tap_at);
+  touch_settle_attach(window, ticks_restart);
 #else
   window_set_touch_bridge_disabled(window, true);
 #endif
@@ -641,12 +653,13 @@ static void window_unload(Window *window) {
 
 static void window_appear(Window *window) {
   s_shown = true;
-  if (s_built_dark != appearance_dark()) task_detail_reload();   // changed under a menu
+  // Something changed under a menu.
+  if (s_stale || s_built_dark != appearance_dark()) task_detail_reload();
 }
 static void window_disappear(Window *window) {
   s_shown = false;
   touch_nav_reset();
-  sub_pending_commit();   // finalize a ticked subtask if the user navigates away
+  complete_ticked();   // no more waiting once the user leaves
 }
 
 void task_detail_push(const Task *t) {
@@ -663,7 +676,8 @@ void task_detail_push(const Task *t) {
 
   // Fetch the description + labels + subtasks; the reply rebuilds the window
   // (task_detail_reload).
-  s_focus = -1;
+  set_focus(-1);
+  s_stale = false;
   data_clear_task_detail();
   config_request_task_detail(t->id);
 
@@ -679,16 +693,21 @@ void task_detail_push(const Task *t) {
 }
 
 void task_detail_reload(void) {
-  if (!s_shown || !s_window) { return; }
+  if (!s_shown || !s_window) { s_stale = true; return; }
+  s_stale = false;
   // build() creates a fresh ScrollLayer, which starts at the top. This fires on
   // every inbound AppMessage, and the phone streams updates continuously -- so
   // without carrying the offset across, a background refresh yanked the user
   // back to the start of the description they were reading.
   GPoint offset = s_scroll ? scroll_layer_get_content_offset(s_scroll) : GPointZero;
+  // The focused row stays at its height on screen, also when rows above it go.
+  bool had_rows = s_subs != NULL && s_focus >= 0;
+  int old_top = had_rows ? row_top(s_focus) : 0;
   clear_layers();
   window_set_background_color(s_window, color_bg());
   build(s_window);
   if (s_scroll) {
+    if (had_rows && s_focus >= 0 && s_subs) { offset.y += old_top - row_top(s_focus); }
     GSize content = scroll_layer_get_content_size(s_scroll);
     GRect frame = layer_get_frame(scroll_layer_get_layer(s_scroll));
     int16_t min_y = frame.size.h - content.h;      // most-negative valid offset

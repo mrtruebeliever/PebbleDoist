@@ -74,6 +74,8 @@ typedef void (*TouchTapHandler)(GPoint point);
 void touch_tap_attach(Window *window, TouchTapHandler handler);
 void touch_settle_attach(Window *window, TouchNavSettled handler);
 void touch_gestures_release(Window *window);
+// True while a finger is dragging, on either touch path.
+bool touch_nav_dragging(void);
 
 // Same-tap de-duplication for a MenuLayer window. The system runs first, and on
 // a row that was already selected it activates it before our handler is called,

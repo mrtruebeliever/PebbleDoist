@@ -206,6 +206,8 @@ static bool     s_pan_active;
 static uint32_t s_pan_end_ms;
 #define PAN_SETTLED_GRACE_MS 50
 
+bool touch_nav_dragging(void) { return s_pan_active || s_dragging || s_glide; }
+
 static bool pan_owns_gesture(void) {
   return s_pan_active || (s_pan_end_ms && (now_ms() - s_pan_end_ms) < PAN_SETTLED_GRACE_MS);
 }

@@ -1,7 +1,7 @@
 {
   "name": "pebbledoist",
   "author": "mrtruebeliever",
-  "version": "1.10.0",
+  "version": "1.10.1",
   "license": "MIT",
   "keywords": [
     "pebble-app"
@@ -59,6 +59,7 @@
       "ADD_SUBTASK",
       "PARENT_ID",
       "CLOSE_TASK",
+      "CLOSE_SEQ",
       "DELETE_TASK",
       "REFRESH",
       "TIMELINE_ENABLED",

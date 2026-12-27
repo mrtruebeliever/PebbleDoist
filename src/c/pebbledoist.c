@@ -95,7 +95,7 @@ static void init(void) {
   app_message_register_inbox_dropped(inbox_dropped);
   app_message_register_outbox_failed(outbox_failed);
   app_message_register_outbox_sent(config_outbox_sent);
-  app_message_open(2048, 256);
+  app_message_open(2048, 512);    // out: a batch of completed tasks (config.c)
 
   window_stack_push(project_list_window(), true);
 
