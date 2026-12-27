@@ -59,6 +59,7 @@
       "ADD_SUBTASK",
       "PARENT_ID",
       "CLOSE_TASK",
+      "CLOSE_SEQ",
       "DELETE_TASK",
       "REFRESH",
       "TIMELINE_ENABLED",

@@ -38,6 +38,18 @@ static char s_req_task_list[LIST_ID_LEN] = "";
 static bool s_req_task_waiting = false;   // the outbox was busy; ask again once it is free
 static int  s_proj_total = -1;
 static int  s_task_total = -1;
+static int  s_sub_total = -1;
+
+// Completed tasks the phone does not have yet: their ids separated by '\n'. The
+// first s_closes_sent characters are in the message under way. A message that
+// fails goes out again unchanged, under the same number, so the phone can tell
+// when it did get it the first time: completing a recurring task twice would
+// skip an occurrence.
+#define CLOSES_LEN 600       // more than MAX_TICKS ids
+#define CLOSES_PER_MSG 400   // has to fit the outbox (pebbledoist.c)
+static char s_closes[CLOSES_LEN] = "";
+static int  s_closes_sent = 0;
+static int  s_closes_seq = 0;
 
 // Section toggles the phone does not have yet, oldest first.
 typedef struct {
@@ -148,12 +160,9 @@ static void apply_task(DictionaryIterator *iter) {
   Tuple *t_idx = dict_find(iter, MESSAGE_KEY_TASK_INDEX);
   if (!t_idx) return;
   int idx = tuple_int(t_idx);
-  Task *tk = data_task(idx);
+  if (s_task_total < 0) return;    // left over from a list that is no longer wanted
+  Task *tk = data_task_incoming(idx);
   if (!tk) return;
-
-  if (idx >= data_task_count()) {
-    data_set_task_count(idx + 1);  // reveal rows progressively
-  }
 
   Tuple *t;
   if ((t = dict_find(iter, MESSAGE_KEY_TASK_ID))) {
@@ -173,7 +182,7 @@ static void apply_task(DictionaryIterator *iter) {
   if (subs < 0) subs = 0;
   if (subs > 255) subs = 255;
   tk->sub_count = (uint8_t)subs;
-  data_set_task_section(idx, (t = dict_find(iter, MESSAGE_KEY_TASK_SECTION)) ? tuple_int(t) : 0);
+  data_set_incoming_section(idx, (t = dict_find(iter, MESSAGE_KEY_TASK_SECTION)) ? tuple_int(t) : 0);
 }
 
 // Copies one subtask out of a per-subtask AppMessage (detail view stream).
@@ -181,12 +190,9 @@ static void apply_subtask(DictionaryIterator *iter) {
   Tuple *t_idx = dict_find(iter, MESSAGE_KEY_SUB_INDEX);
   if (!t_idx) return;
   int idx = tuple_int(t_idx);
-  Subtask *s = data_subtask(idx);
+  if (s_sub_total < 0) return;
+  Subtask *s = data_subtask_incoming(idx);
   if (!s) return;
-
-  if (idx >= data_subtask_count()) {
-    data_set_subtask_count(idx + 1);  // reveal rows progressively
-  }
 
   Tuple *t;
   if ((t = dict_find(iter, MESSAGE_KEY_SUB_ID))) {
@@ -197,9 +203,6 @@ static void apply_subtask(DictionaryIterator *iter) {
     strncpy(s->title, t->value->cstring, SUB_TITLE_LEN - 1);
     s->title[SUB_TITLE_LEN - 1] = '\0';
   }
-  // Only open subtasks are streamed; `done` is set locally while a tick waits
-  // out its undo window.
-  s->done = false;
 }
 
 // Copies one label's name out of a per-label AppMessage.
@@ -289,21 +292,19 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
     data_clear_projects();
     s_proj_total = tuple_int(t);
   }
-  if ((t = dict_find(iter, MESSAGE_KEY_TASK_COUNT))) {
-    data_clear_tasks();
+  Tuple *t_list = dict_find(iter, MESSAGE_KEY_PROJECT_ID);
+  if ((t = dict_find(iter, MESSAGE_KEY_TASK_COUNT)) &&
+      (!t_list || strcmp(t_list->value->cstring, s_req_task_list) == 0)) {
     s_task_total = tuple_int(t);
+    data_tasks_begin(s_task_total);
     Tuple *ts = dict_find(iter, MESSAGE_KEY_TASK_SECTIONS);
     Tuple *ti = dict_find(iter, MESSAGE_KEY_SECTION_IDS);
     Tuple *tc = dict_find(iter, MESSAGE_KEY_SECTION_STATES);
     data_set_sections(ts ? ts->value->cstring : "", ti ? ti->value->cstring : "",
                       tc ? tc->value->cstring : "");
     // A toggle still on its way to the phone is newer than what it just sent.
-    for (int s = 1; s <= data_section_count(); s++) {
-      for (int i = 0; i < s_toggle_count; i++) {
-        if (strcmp(s_toggles[i].section_id, data_section_id(s)) == 0) {
-          data_set_section_collapsed(s, s_toggles[i].collapsed);
-        }
-      }
+    for (int i = 0; i < s_toggle_count; i++) {
+      data_set_section_collapsed(s_toggles[i].section_id, s_toggles[i].collapsed);
     }
   }
   // Label list head — reset; items follow. Labels are a transient view (not cached).
@@ -313,7 +314,8 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
   // Subtask head, sent with the task-detail reply; the subtasks follow. Never
   // cached (the detail view always fetches fresh).
   if ((t = dict_find(iter, MESSAGE_KEY_SUB_COUNT))) {
-    data_clear_subtasks();
+    s_sub_total = tuple_int(t);
+    data_subtasks_begin(s_sub_total);
   }
 
   // Per-record streams (one message at a time).
@@ -330,23 +332,74 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
     cache_save_projects();
     s_proj_total = -1;
   }
-  if (s_task_total >= 0 && data_task_count() >= s_task_total) {
+  if (s_task_total >= 0 && data_tasks_complete()) {
+    data_tasks_finish();
     cache_save_tasks(s_req_task_list);
     s_task_total = -1;
   }
+  if (s_sub_total >= 0 && data_subtasks_complete()) {
+    data_subtasks_finish();
+    s_sub_total = -1;
+  }
 
-  if (s_change_cb) {
+  // Nothing on screen changes while a list is being collected on the side.
+  bool unseen = (dict_find(iter, MESSAGE_KEY_TASK_INDEX) && data_tasks_collecting()) ||
+                (dict_find(iter, MESSAGE_KEY_SUB_INDEX) && data_subtasks_collecting());
+  if (s_change_cb && !unseen) {
     s_change_cb();
   }
 }
 
 // --- Outbox helpers ----------------------------------------------------------
 
+// Forgets a task list that is still coming in; what follows of it is ignored.
+static void drop_incoming_tasks(void) {
+  s_task_total = -1;
+  data_tasks_drop();
+}
+
+// Sends the queued completions, or as many as fit in one message.
+static void send_closes(void) {
+  DictionaryIterator *out;
+  if (!s_closes[0] || app_message_outbox_begin(&out) != APP_MSG_OK) return;
+  if (s_closes_sent == 0) {
+    s_closes_sent = strlen(s_closes);
+    if (s_closes_sent > CLOSES_PER_MSG) {
+      s_closes_sent = CLOSES_PER_MSG;
+      while (s_closes[s_closes_sent] != '\n') s_closes_sent--;
+    }
+    s_closes_seq = s_closes_seq ? s_closes_seq + 1 : (int)time(NULL);
+  }
+  char end = s_closes[s_closes_sent];
+  s_closes[s_closes_sent] = '\0';
+  dict_write_cstring(out, MESSAGE_KEY_CLOSE_TASK, s_closes);
+  s_closes[s_closes_sent] = end;
+  dict_write_int(out, MESSAGE_KEY_CLOSE_SEQ, &s_closes_seq, sizeof(int), true);
+  app_message_outbox_send();
+}
+
+// The phone has the completions of the last message.
+static void closes_arrived(void) {
+  char *rest = s_closes + s_closes_sent;
+  if (*rest == '\n') rest++;
+  memmove(s_closes, rest, strlen(rest) + 1);
+  s_closes_sent = 0;
+}
+
 void config_request_tasks(const char *project_id) {
   // Remember which list this stream belongs to so its completion can be cached.
   if (project_id != s_req_task_list) {   // the same buffer when asking again
     strncpy(s_req_task_list, project_id ? project_id : "", sizeof(s_req_task_list) - 1);
     s_req_task_list[sizeof(s_req_task_list) - 1] = '\0';
+  }
+
+  drop_incoming_tasks();
+
+  // Completions first, so the list that comes back is without those tasks.
+  if (s_closes[0]) {
+    s_req_task_waiting = true;
+    send_closes();
+    return;
   }
 
   DictionaryIterator *out;
@@ -357,6 +410,8 @@ void config_request_tasks(const char *project_id) {
   dict_write_cstring(out, MESSAGE_KEY_PROJECT_ID, project_id ? project_id : "");
   app_message_outbox_send();
 }
+
+bool config_list_arriving(void) { return s_task_total >= 0; }
 
 void config_request_labels(void) {
   DictionaryIterator *out;
@@ -390,13 +445,30 @@ void config_add_subtask(const char *parent_id, const char *content) {
 }
 
 void config_close_task(const char *task_id) {
-  DictionaryIterator *out;
-  if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
-  dict_write_cstring(out, MESSAGE_KEY_CLOSE_TASK, task_id ? task_id : "");
-  app_message_outbox_send();
+  if (!task_id || !task_id[0]) return;
+  size_t len = strlen(s_closes);
+  if (len + 1 + strlen(task_id) + 1 > sizeof(s_closes)) {
+    // Only after a long time without the phone. The task was never completed,
+    // so say so; it is back after the reload that the error offers.
+    APP_LOG(APP_LOG_LEVEL_ERROR, "close queue full");
+    data_set_load_state(LOAD_ERROR);
+    return;
+  }
+  if (len > 0) s_closes[len++] = '\n';
+  strcpy(s_closes + len, task_id);
+}
+
+void config_send_closes(void) {
+  // The phone sends the lists again once these are completed. What is still
+  // coming in is from before, and would bring the tasks back for a moment.
+  drop_incoming_tasks();
+  s_sub_total = -1;
+  data_subtasks_drop();
+  send_closes();
 }
 
 void config_delete_task(const char *task_id) {
+  drop_incoming_tasks();   // still has the task in it; the phone sends a new list
   DictionaryIterator *out;
   if (app_message_outbox_begin(&out) != APP_MSG_OK) return;
   dict_write_cstring(out, MESSAGE_KEY_DELETE_TASK, task_id ? task_id : "");
@@ -438,11 +510,13 @@ void config_save_section(const char *project_id, const char *section_id, bool co
 
 // What had to wait for the outbox, most urgent first.
 static void outbox_next(void) {
-  if (s_req_task_waiting) { config_request_tasks(s_req_task_list); }
+  if (s_closes[0]) { send_closes(); }
+  else if (s_req_task_waiting) { config_request_tasks(s_req_task_list); }
   else { send_toggle(); }
 }
 
 void config_outbox_sent(DictionaryIterator *iter, void *context) {
+  if (dict_find(iter, MESSAGE_KEY_CLOSE_TASK)) { closes_arrived(); }
   Tuple *id = dict_find(iter, MESSAGE_KEY_SECTION_ID);
   Tuple *state = dict_find(iter, MESSAGE_KEY_SECTION_COLLAPSED);
   if (id && state) {
@@ -459,6 +533,12 @@ void config_outbox_sent(DictionaryIterator *iter, void *context) {
 }
 
 bool config_outbox_failed(DictionaryIterator *iter) {
+  // Completions that did not get through go along with the next thing the user
+  // does (such as the retry on the error row) rather than retry in a loop.
+  if (dict_find(iter, MESSAGE_KEY_CLOSE_TASK)) {
+    s_req_task_waiting = false;
+    return false;
+  }
   bool toggle = dict_find(iter, MESSAGE_KEY_SECTION_ID) != NULL;
   // A failed toggle waits for the next message rather than retry in a loop.
   if (!toggle || s_req_task_waiting) { outbox_next(); }

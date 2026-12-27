@@ -3,20 +3,35 @@
 static Project s_projects[MAX_PROJECTS];
 static int     s_project_count = 0;
 
-static Task    s_tasks[MAX_TASKS];
-static int     s_task_count = 0;
-static uint8_t s_task_section[MAX_TASKS];
+typedef struct {
+  char name[SECTION_NAME_LEN];
+  char id[SECTION_ID_LEN];
+  bool collapsed;
+} Section;
 
-static char    s_sections[MAX_SECTIONS][SECTION_NAME_LEN];
-static char    s_section_ids[MAX_SECTIONS][SECTION_ID_LEN];
-static bool    s_section_collapsed[MAX_SECTIONS];
-static int     s_section_count = 0;
+// The task list and the subtasks live on the heap, each no bigger than it is:
+// room for the largest list would be 12 KB, out of the 64 a Pebble 2 Duo has. It
+// also leaves room to collect a refreshed list next to the one on screen.
+typedef struct {
+  Section sections[MAX_SECTIONS];
+  int     section_count;
+  int     room;      // records there is room for
+  int     count;
+  struct { Task task; uint8_t section; } rows[];
+} TaskList;
+static TaskList *s_tasks = NULL;       // the list shown (NULL = no tasks)
+static TaskList *s_tasks_next = NULL;  // the one being collected on the side
 
 static Label   s_labels[MAX_LABELS];
 static int     s_label_count = 0;
 
-static Subtask s_subtasks[MAX_SUBTASKS];
-static int     s_subtask_count = 0;
+typedef struct {
+  int     room;
+  int     count;
+  Subtask rows[];
+} SubtaskList;
+static SubtaskList *s_subs = NULL;
+static SubtaskList *s_subs_next = NULL;
 
 static char s_detail_id[TASK_ID_LEN]         = "";
 static char s_detail_desc[DETAIL_DESC_LEN]   = "";
@@ -83,110 +98,184 @@ Project *data_project(int i) {
 
 // --- Tasks -------------------------------------------------------------------
 
-int data_task_count(void) { return s_task_count; }
-
-void data_set_task_count(int n) {
-  if (n < 0) n = 0;
-  if (n > MAX_TASKS) n = MAX_TASKS;
-  s_task_count = n;
-}
+int data_task_count(void) { return s_tasks ? s_tasks->count : 0; }
 
 void data_clear_tasks(void) {
-  s_task_count = 0;
-  memset(s_tasks, 0, sizeof(s_tasks));
-  memset(s_task_section, 0, sizeof(s_task_section));
-  s_section_count = 0;
+  data_tasks_drop();
+  free(s_tasks);
+  s_tasks = NULL;
 }
 
 Task *data_task(int i) {
-  if (i < 0 || i >= MAX_TASKS) return NULL;
-  return &s_tasks[i];
+  if (i < 0 || i >= data_task_count()) return NULL;
+  return &s_tasks->rows[i].task;
 }
 
 bool data_remove_task_by_id(const char *id) {
   if (!id || !id[0]) return false;
-  for (int i = 0; i < s_task_count; i++) {
-    if (strcmp(s_tasks[i].id, id) == 0) {
-      for (int j = i; j < s_task_count - 1; j++) {
-        s_tasks[j] = s_tasks[j + 1];
-        s_task_section[j] = s_task_section[j + 1];
-      }
-      s_task_count--;
-      memset(&s_tasks[s_task_count], 0, sizeof(Task));
-      s_task_section[s_task_count] = 0;
+  for (int i = 0; i < data_task_count(); i++) {
+    if (strcmp(s_tasks->rows[i].task.id, id) == 0) {
+      s_tasks->count--;
+      memmove(&s_tasks->rows[i], &s_tasks->rows[i + 1],
+              (s_tasks->count - i) * sizeof(s_tasks->rows[0]));
       return true;
     }
   }
   return false;
 }
 
+// --- A list coming in --------------------------------------------------------
+
+// Zeroed memory for `rows` records behind a head, or for fewer when there is not
+// enough. Keeps some of the heap free for menus and windows. NULL if not even
+// one fits; *rows is what it became.
+#define HEAP_RESERVE 3000
+static void *alloc_rows(size_t head, size_t row, int *rows, bool all_or_nothing) {
+  for (int n = *rows; n > 0; n--) {
+    size_t size = head + n * row;
+    if (size + HEAP_RESERVE <= heap_bytes_free()) {
+      void *p = malloc(size);
+      if (p) {
+        memset(p, 0, size);
+        *rows = n;
+        return p;
+      }
+    }
+    if (all_or_nothing) break;
+  }
+  APP_LOG(APP_LOG_LEVEL_WARNING, "no room for %d rows (%d bytes free)", *rows,
+          (int)heap_bytes_free());
+  return NULL;
+}
+
+static TaskList *new_tasks(int rows, bool all_or_nothing) {
+  TaskList *l = alloc_rows(sizeof(TaskList), sizeof(l->rows[0]), &rows, all_or_nothing);
+  if (l) l->room = rows;
+  return l;
+}
+
+void data_tasks_begin(int total) {
+  data_tasks_drop();
+  if (total > MAX_TASKS) total = MAX_TASKS;
+  if (data_task_count() > 0 && total > 0) {
+    s_tasks_next = new_tasks(total, true);
+    if (s_tasks_next) return;
+  }
+  data_clear_tasks();
+  if (total > 0) s_tasks = new_tasks(total, false);
+}
+
+static TaskList *incoming_tasks(void) { return s_tasks_next ? s_tasks_next : s_tasks; }
+
+Task *data_task_incoming(int i) {
+  TaskList *l = incoming_tasks();
+  if (!l || i < 0 || i >= l->room) return NULL;
+  if (i >= l->count) l->count = i + 1;   // on the list shown: reveals the row
+  return &l->rows[i].task;
+}
+
+void data_set_incoming_section(int i, int section) {
+  TaskList *l = incoming_tasks();
+  if (!l || i < 0 || i >= l->room) return;
+  if (section < 0 || section > MAX_SECTIONS) section = 0;
+  l->rows[i].section = (uint8_t)section;
+}
+
+bool data_tasks_collecting(void) { return s_tasks_next != NULL; }
+
+bool data_tasks_complete(void) {
+  TaskList *l = incoming_tasks();
+  return !l || l->count >= l->room;
+}
+
+void data_tasks_finish(void) {
+  if (!s_tasks_next) return;
+  free(s_tasks);
+  s_tasks = s_tasks_next;
+  s_tasks_next = NULL;
+}
+
+void data_tasks_drop(void) {
+  free(s_tasks_next);
+  s_tasks_next = NULL;
+}
+
 // --- Sections ----------------------------------------------------------------
 
-int data_section_count(void) { return s_section_count; }
+int data_section_count(void) { return s_tasks ? s_tasks->section_count : 0; }
 
-// Splits '\n'-separated text over `rows` strings of `size` bytes; returns how many.
-static int split_lines(const char *joined, char *out, int rows, size_t size) {
-  memset(out, 0, rows * size);
-  if (!joined || !joined[0]) return 0;
-  int n = 0;
+// Copies line `n` of '\n'-separated text; false when there is no such line.
+static bool copy_line(const char *joined, int n, char *out, size_t size) {
   const char *p = joined;
-  while (n < rows) {
-    const char *end = strchr(p, '\n');
-    size_t len = end ? (size_t)(end - p) : strlen(p);
-    if (len > size - 1) len = size - 1;
-    memcpy(out + n * size, p, len);
-    n++;
-    if (!end) break;
-    p = end + 1;
+  if (!p || !p[0]) return false;
+  while (n-- > 0) {
+    p = strchr(p, '\n');
+    if (!p) return false;
+    p++;
   }
-  return n;
+  const char *end = strchr(p, '\n');
+  size_t len = end ? (size_t)(end - p) : strlen(p);
+  if (len > size - 1) len = size - 1;
+  memcpy(out, p, len);
+  out[len] = '\0';
+  return true;
 }
 
 void data_set_sections(const char *names, const char *ids, const char *states) {
-  s_section_count = split_lines(names, s_sections[0], MAX_SECTIONS, SECTION_NAME_LEN);
-  split_lines(ids, s_section_ids[0], MAX_SECTIONS, SECTION_ID_LEN);
+  TaskList *l = incoming_tasks();
+  if (!l) return;
   size_t n = states ? strlen(states) : 0;
-  for (size_t i = 0; i < MAX_SECTIONS; i++) {
-    s_section_collapsed[i] = i < n && states[i] == '1';
+  int i = 0;
+  for (; i < MAX_SECTIONS && copy_line(names, i, l->sections[i].name, SECTION_NAME_LEN); i++) {
+    copy_line(ids, i, l->sections[i].id, SECTION_ID_LEN);
+    l->sections[i].collapsed = (size_t)i < n && states[i] == '1';
   }
+  l->section_count = i;
+}
+
+// 1-based; NULL if out of range.
+static Section *section_at(int section) {
+  if (section < 1 || section > data_section_count()) return NULL;
+  return &s_tasks->sections[section - 1];
 }
 
 const char *data_section_name(int section) {
-  if (section < 1 || section > s_section_count) return "";
-  return s_sections[section - 1];
+  Section *s = section_at(section);
+  return s ? s->name : "";
 }
 
 const char *data_section_id(int section) {
-  if (section < 1 || section > s_section_count) return "";
-  return s_section_ids[section - 1];
+  Section *s = section_at(section);
+  return s ? s->id : "";
 }
 
 bool data_section_collapsed(int section) {
-  return section >= 1 && section <= s_section_count && s_section_collapsed[section - 1];
+  Section *s = section_at(section);
+  return s && s->collapsed;
 }
 
-void data_set_section_collapsed(int section, bool collapsed) {
-  if (section < 1 || section > s_section_count) return;
-  s_section_collapsed[section - 1] = collapsed;
+static void collapse_in(TaskList *l, const char *id, bool collapsed) {
+  for (int i = 0; l && i < l->section_count; i++) {
+    if (strcmp(l->sections[i].id, id) == 0) l->sections[i].collapsed = collapsed;
+  }
+}
+
+void data_set_section_collapsed(const char *section_id, bool collapsed) {
+  if (!section_id || !section_id[0]) return;
+  collapse_in(s_tasks, section_id, collapsed);
+  collapse_in(s_tasks_next, section_id, collapsed);
 }
 
 int data_section_task_count(int section) {
   int n = 0;
-  for (int i = 0; i < s_task_count; i++) {
-    if (s_task_section[i] == section) n++;
+  for (int i = 0; i < data_task_count(); i++) {
+    if (s_tasks->rows[i].section == section) n++;
   }
   return n;
 }
 
 int data_task_section(int i) {
-  if (i < 0 || i >= MAX_TASKS) return 0;
-  return s_task_section[i];
-}
-
-void data_set_task_section(int i, int section) {
-  if (i < 0 || i >= MAX_TASKS) return;
-  if (section < 0 || section > MAX_SECTIONS) section = 0;
-  s_task_section[i] = (uint8_t)section;
+  return data_task(i) ? s_tasks->rows[i].section : 0;
 }
 
 // --- Labels ------------------------------------------------------------------
@@ -236,41 +325,70 @@ const char *data_detail_labels(void) { return s_detail_labels; }
 
 // --- Subtasks ----------------------------------------------------------------
 
-int data_subtask_count(void) { return s_subtask_count; }
-
-void data_set_subtask_count(int n) {
-  if (n < 0) n = 0;
-  if (n > MAX_SUBTASKS) n = MAX_SUBTASKS;
-  s_subtask_count = n;
-}
+int data_subtask_count(void) { return s_subs ? s_subs->count : 0; }
 
 void data_clear_subtasks(void) {
-  s_subtask_count = 0;
-  memset(s_subtasks, 0, sizeof(s_subtasks));
+  data_subtasks_drop();
+  free(s_subs);
+  s_subs = NULL;
+}
+
+static SubtaskList *new_subtasks(int rows, bool all_or_nothing) {
+  SubtaskList *l = alloc_rows(sizeof(SubtaskList), sizeof(Subtask), &rows, all_or_nothing);
+  if (l) l->room = rows;
+  return l;
+}
+
+void data_subtasks_begin(int total) {
+  data_subtasks_drop();
+  if (total > MAX_SUBTASKS) total = MAX_SUBTASKS;
+  if (data_subtask_count() > 0 && total > 0) {
+    s_subs_next = new_subtasks(total, true);
+    if (s_subs_next) return;
+  }
+  data_clear_subtasks();
+  if (total > 0) s_subs = new_subtasks(total, false);
+}
+
+static SubtaskList *incoming_subtasks(void) { return s_subs_next ? s_subs_next : s_subs; }
+
+Subtask *data_subtask_incoming(int i) {
+  SubtaskList *l = incoming_subtasks();
+  if (!l || i < 0 || i >= l->room) return NULL;
+  if (i >= l->count) l->count = i + 1;
+  return &l->rows[i];
+}
+
+bool data_subtasks_collecting(void) { return s_subs_next != NULL; }
+
+bool data_subtasks_complete(void) {
+  SubtaskList *l = incoming_subtasks();
+  return !l || l->count >= l->room;
+}
+
+void data_subtasks_finish(void) {
+  if (!s_subs_next) return;
+  free(s_subs);
+  s_subs = s_subs_next;
+  s_subs_next = NULL;
+}
+
+void data_subtasks_drop(void) {
+  free(s_subs_next);
+  s_subs_next = NULL;
 }
 
 Subtask *data_subtask(int i) {
-  if (i < 0 || i >= MAX_SUBTASKS) return NULL;
-  return &s_subtasks[i];
-}
-
-Subtask *data_subtask_by_id(const char *id) {
-  if (!id || !id[0]) return NULL;
-  for (int i = 0; i < s_subtask_count; i++) {
-    if (strcmp(s_subtasks[i].id, id) == 0) return &s_subtasks[i];
-  }
-  return NULL;
+  if (i < 0 || i >= data_subtask_count()) return NULL;
+  return &s_subs->rows[i];
 }
 
 bool data_remove_subtask_by_id(const char *id) {
   if (!id || !id[0]) return false;
-  for (int i = 0; i < s_subtask_count; i++) {
-    if (strcmp(s_subtasks[i].id, id) == 0) {
-      for (int j = i; j < s_subtask_count - 1; j++) {
-        s_subtasks[j] = s_subtasks[j + 1];
-      }
-      s_subtask_count--;
-      memset(&s_subtasks[s_subtask_count], 0, sizeof(Subtask));
+  for (int i = 0; i < data_subtask_count(); i++) {
+    if (strcmp(s_subs->rows[i].id, id) == 0) {
+      s_subs->count--;
+      memmove(&s_subs->rows[i], &s_subs->rows[i + 1], (s_subs->count - i) * sizeof(Subtask));
       return true;
     }
   }

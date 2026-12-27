@@ -9,6 +9,7 @@
 #include "task_detail.h"
 #include "header_bar.h"
 #include "touch_nav.h"
+#include "ticks.h"
 
 static Window    *s_window = NULL;
 static MenuLayer *s_menu = NULL;
@@ -22,13 +23,6 @@ static TaskListMode s_mode;
 
 static char s_sel_task_id[TASK_ID_LEN];   // task targeted by the open ActionMenu
 static Task s_sel_task;                    // snapshot for the detail view
-
-// Quick-complete deferred-undo: a Select-completed task is shown "done" for a short
-// window before it is actually completed on the server, so a second Select undoes it
-// (nothing was sent yet). Only one task can be pending at a time.
-static char      s_pending_id[TASK_ID_LEN] = "";
-static AppTimer *s_undo_timer = NULL;
-#define UNDO_WINDOW_MS 3000
 
 // Marquee state for the selected task row's title (see marquee_tick).
 static AppTimer *s_marq_timer = NULL;
@@ -118,68 +112,154 @@ static bool list_ready(void) {
   return s == LOAD_OK || (s == LOAD_LOADING && data_task_count() > 0);
 }
 
-// --- Quick-complete deferred undo --------------------------------------------
+// --- Selection ---------------------------------------------------------------
+//
+// The menu knows its selection as a row number, so it ends up on another task
+// whenever rows come or go. What the user last selected is therefore kept by id,
+// and sync_list() puts the selection back on it at the same height on screen.
+// Until the user moves, nothing is kept and the list simply stays at the top.
+static char s_keep_id[TASK_ID_LEN];     // a task, or a section when s_keep_header
+static bool s_keep_header = false;
+static int  s_keep_row = 0;
+static bool s_syncing = false;          // the selection is being moved by us
 
-// Returns the task with this id (NULL if not present), for toggling its done flag.
-static Task *task_by_id(const char *id) {
-  int n = data_task_count();
-  for (int i = 0; i < n; i++) {
-    Task *t = data_task(i);
-    if (t && strcmp(t->id, id) == 0) return t;
-  }
-  return NULL;
+static void remember_row(int row) {
+  s_keep_row = row;
+  s_keep_id[0] = '\0';
+  if (!list_ready()) return;
+  int sec = header_section_of_row(s_keep_row);
+  Task *t = task_of_row(s_keep_row);
+  s_keep_header = sec > 0;
+  strncpy(s_keep_id, sec ? data_section_id(sec) : (t ? t->id : ""), sizeof(s_keep_id) - 1);
+  s_keep_id[sizeof(s_keep_id) - 1] = '\0';
 }
 
-// Actually complete the pending task on the server and drop it from the list.
-static void pending_commit(void) {
-  if (s_undo_timer) { app_timer_cancel(s_undo_timer); s_undo_timer = NULL; }
-  if (s_pending_id[0]) {
-    config_close_task(s_pending_id);            // server completes; re-stream reconciles
+static void remember_selection(void) {
+  if (s_menu) remember_row(menu_layer_get_selected_index(s_menu).row);
+}
+
+// The menu row of the kept task or section, or -1. A task inside a folded
+// section has no row.
+static int kept_row(void) {
+  if (!s_keep_id[0]) return -1;
+  for (int r = 0; r < s_row_count; r++) {
+    const char *id = "";
+    if (s_rows[r] < 0) { if (s_keep_header) id = data_section_id(-s_rows[r]); }
+    else if (!s_keep_header) { id = data_task(s_rows[r])->id; }
+    if (strcmp(id, s_keep_id) == 0) return r + add_rows();
+  }
+  return -1;
+}
+
+// Top of a menu row within the list, going by the row map as it is now.
+static int row_top(int row) {
+  int y = row > 0 && add_rows() ? 44 : 0;
+  for (int r = 0; r < row - add_rows() && r < s_row_count; r++) {
+    y += s_rows[r] < 0 ? SECTION_ROW_H : row_metrics().row_h;
+  }
+  return y;
+}
+
+static int16_t get_cell_height(MenuLayer *ml, MenuIndex *ci, void *ctx);
+
+static void sync_list(void) {
+  if (!s_menu) return;
+#if !defined(PBL_ROUND)
+  ScrollLayer *scroll = menu_layer_get_scroll_layer(s_menu);
+  int old_offset = scroll_layer_get_content_offset(scroll).y;
+#endif
+  int old_top = row_top(s_keep_row);          // before the reload renews the row map
+  int old_row = menu_layer_get_selected_index(s_menu).row;
+  s_syncing = true;
+  menu_layer_reload_data(s_menu);
+  if (s_keep_id[0] && list_ready() && data_task_count() > 0) {
+    int row = kept_row();
+    if (row < 0 && !config_list_arriving()) {
+      // Gone (completed elsewhere, say): whatever took its place.
+      int last = add_rows() + s_row_count - 1;
+      row = s_keep_row > last ? last : s_keep_row;
+      if (header_section_of_row(row) && row < last) row++;
+    }
+    int top = row_top(row);
+    if (row >= 0 && (row != old_row || row != menu_layer_get_selected_index(s_menu).row ||
+                     top != old_top)) {
+#if !defined(PBL_ROUND)
+      int offset = old_offset + old_top - top;
+#endif
+      menu_layer_set_selected_index(s_menu, MenuIndex(0, (uint16_t)row),
+                                    PBL_IF_ROUND_ELSE(MenuRowAlignCenter, MenuRowAlignNone), false);
+#if !defined(PBL_ROUND)
+      MenuIndex index = MenuIndex(0, (uint16_t)row);
+      int view = layer_get_frame(menu_layer_get_layer(s_menu)).size.h;
+      int bottom = top + get_cell_height(s_menu, &index, NULL);
+      if (offset + bottom > view) offset = view - bottom;
+      if (offset + top < 0) offset = -top;
+      int lowest = view - scroll_layer_get_content_size(scroll).h;
+      if (offset < lowest) offset = lowest;
+      if (offset > 0) offset = 0;
+      scroll_layer_set_content_offset(scroll, GPoint(0, offset), false);
+#endif
+      layer_mark_dirty(menu_layer_get_layer(s_menu));
+    }
+    if (row >= 0) remember_row(row);
+  }
+  s_syncing = false;
+}
+
+// --- Completing tasks --------------------------------------------------------
+
+// Before tasks leave the list: when the selected one is among them, move on to
+// the next one that stays, or else the previous.
+static void select_next_staying(bool (*leaves)(const char *id)) {
+  if (!s_keep_id[0] || s_keep_header || !leaves(s_keep_id)) return;
+  rebuild_rows();
+  int from = kept_row() - add_rows();
+  s_keep_id[0] = '\0';
+  if (from < 0) return;
+  for (int step = 1; step >= -1; step -= 2) {
+    for (int r = from; r >= 0 && r < s_row_count; r += step) {
+      if (s_rows[r] < 0) continue;
+      const char *id = data_task(s_rows[r])->id;
+      if (leaves(id)) continue;
+      strncpy(s_keep_id, id, sizeof(s_keep_id) - 1);
+      s_keep_id[sizeof(s_keep_id) - 1] = '\0';
+      return;
+    }
+  }
+}
+
+// Completes every ticked task and drops them from the list together. A task that
+// has left the list in the meantime is somebody else's business.
+static void complete_ticked(void) {
+  if (!ticks_any()) return;
+  select_next_staying(ticks_has);
+  bool any = false;
+  for (int i = 0; i < data_task_count(); ) {
+    const char *id = data_task(i)->id;
+    if (!ticks_has(id)) { i++; continue; }
+    config_close_task(id);
+    data_remove_task_by_id(id);   // optimistic: no waiting for the phone
+    any = true;
+  }
+  ticks_clear();
+  if (any) {
+    config_send_closes();
     sfx_task_done();
-    data_remove_task_by_id(s_pending_id);       // optimistic removal (no loading flash)
-    s_pending_id[0] = '\0';
-    task_list_reload();
-    header_bar_refresh();
   }
-}
-
-// Cancel the pending completion within the undo window — nothing was sent yet.
-static void pending_undo(void) {
-  if (s_undo_timer) { app_timer_cancel(s_undo_timer); s_undo_timer = NULL; }
-  if (s_pending_id[0]) {
-    Task *t = task_by_id(s_pending_id);
-    if (t) t->done = false;
-    s_pending_id[0] = '\0';
-    task_list_reload();
-    header_bar_refresh();
-  }
-}
-
-static void undo_timer_cb(void *ctx) {
-  s_undo_timer = NULL;   // fired
-  pending_commit();
-}
-
-// Mark a task done and start the undo window; the completion is only sent when the
-// window elapses (undo_timer_cb) — so a second Select before then cancels it.
-static void quick_complete(int trow) {
-  Task *t = data_task(trow);
-  if (!t || !t->id[0]) return;
-  if (s_pending_id[0] && strcmp(s_pending_id, t->id) != 0) { pending_commit(); }
-  t->done = true;
-  strncpy(s_pending_id, t->id, sizeof(s_pending_id) - 1);
-  s_pending_id[sizeof(s_pending_id) - 1] = '\0';
-  if (s_undo_timer) { app_timer_cancel(s_undo_timer); }
-  s_undo_timer = app_timer_register(UNDO_WINDOW_MS, undo_timer_cb, NULL);
   task_list_reload();
+  header_bar_refresh();
 }
 
 // --- Afvinken (close) ActionMenu ---------------------------------------------
 
+static bool is_sel_task(const char *id) { return strcmp(id, s_sel_task_id) == 0; }
+
 static void close_performed(ActionMenu *menu, const ActionMenuItem *item, void *context) {
   if (s_sel_task_id[0]) {
     config_close_task(s_sel_task_id);
+    config_send_closes();
     sfx_task_done();
+    select_next_staying(is_sel_task);
     data_remove_task_by_id(s_sel_task_id);   // optimistic — no loading flash
     task_list_reload();
     header_bar_refresh();
@@ -189,6 +269,7 @@ static void close_performed(ActionMenu *menu, const ActionMenuItem *item, void *
 static void delete_performed(ActionMenu *menu, const ActionMenuItem *item, void *context) {
   if (s_sel_task_id[0]) {
     config_delete_task(s_sel_task_id);
+    select_next_staying(is_sel_task);
     data_remove_task_by_id(s_sel_task_id);   // optimistic — no loading flash
     task_list_reload();
     header_bar_refresh();
@@ -220,7 +301,9 @@ static void close_menu_did_close(ActionMenu *menu, const ActionMenuItem *perform
 }
 
 static void open_task_menu(Task *t) {
-  pending_commit();  // finalize any quick-complete before showing the menu
+  // The menu takes this window off the screen, which completes what is ticked.
+  // Not this task: opening its menu means there is more to do with it.
+  if (ticks_has(t->id)) { ticks_toggle(t->id, complete_ticked); }
   s_sel_task = *t;   // snapshot for the detail view (survives a background refresh)
   strncpy(s_sel_task_id, t->id, sizeof(s_sel_task_id) - 1);
   s_sel_task_id[sizeof(s_sel_task_id) - 1] = '\0';
@@ -297,8 +380,7 @@ static void draw_add_row(GContext *ctx, const Layer *cell) {
                      GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
 }
 
-// Draws a task that was just quick-completed and is inside its undo window: a
-// ticked checkbox, the title struck through, and an "Undo" hint on the right.
+// Draws a task that was ticked off and is waiting to be completed: a ticked checkbox, the title struck through, and an "Undo" hint on the right.
 static void draw_done_row(GContext *ctx, GRect b, Task *t, bool hl, RowMetrics m) {
   GFont hint_font = fonts_get_system_font(FONT_KEY_GOTHIC_14);
   const char *undo = i18n(STR_UNDO);
@@ -365,7 +447,7 @@ static void draw_task_row(GContext *ctx, const Layer *cell, Task *t) {
   bool hl = menu_cell_layer_is_highlighted(cell);
   RowMetrics m = row_metrics();
 
-  if (t->done) { draw_done_row(ctx, b, t, hl, m); return; }
+  if (t->done || ticks_has(t->id)) { draw_done_row(ctx, b, t, hl, m); return; }
 
   // Title: full width on one line. When the row has a bottom line (a due date, a
   // subtask counter, or both) the title sits near the top; otherwise it is
@@ -473,6 +555,11 @@ static void draw_row(GContext *ctx, const Layer *cell, MenuIndex *ci, void *c) {
 
 static void select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
   touch_tap_note_action();
+  // The list is coming in row by row (see data_tasks_begin) and the selected task
+  // is not back yet: the menu is on another one for the moment.
+  if (s_keep_id[0] && list_ready() && config_list_arriving() && kept_row() < 0) return;
+  remember_selection();
+  ticks_restart();
   if (!list_ready()) {
     // Retry from the loading row too: if the phone swallowed the first
     // request, pressing the only row on screen should re-issue it.
@@ -491,24 +578,26 @@ static void select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
   int sec = header_section_of_row(ci->row);
   if (sec) {
     bool collapsed = !data_section_collapsed(sec);
-    data_set_section_collapsed(sec, collapsed);
+    data_set_section_collapsed(data_section_id(sec), collapsed);
     config_save_section(s_project_id, data_section_id(sec), collapsed);
     menu_layer_reload_data(s_menu);   // the header keeps its row, so the selection stays on it
     return;
   }
-  int trow = task_index_of_row(ci->row);
-  Task *t = data_task(trow);
+  Task *t = task_of_row(ci->row);
   if (!t || !t->id[0]) return;
-  // A second Select on the pending row undoes the quick-complete.
-  if (s_pending_id[0] && strcmp(s_pending_id, t->id) == 0) { pending_undo(); return; }
-  if (config_quick_complete()) { quick_complete(trow); }   // Select ticks it off
-  else { open_task_menu(t); }                              // Select opens the menu
+  if (config_quick_complete()) {            // Select ticks it off, or undoes that
+    ticks_toggle(t->id, complete_ticked);
+    layer_mark_dirty(menu_layer_get_layer(s_menu));
+  } else {
+    open_task_menu(t);                      // Select opens the menu
+  }
 }
 
 // Long-press always opens the menu (Complete / Details / Delete), so those actions
 // stay reachable whether or not quick-complete is on.
 static void select_long_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
   if (!list_ready()) return;
+  remember_selection();
   if (s_mode == TASK_LIST_PROJECT && ci->row == 0) return;
   if (data_task_count() == 0) return;
   Task *t = task_of_row(ci->row);
@@ -571,6 +660,9 @@ static void marquee_stop(void) {
 static void selection_changed(MenuLayer *ml, MenuIndex now, MenuIndex old, void *ctx) {
   s_marq_offset = 0;
   s_marq_pause = MARQ_PAUSE;
+  if (s_syncing) { return; }
+  remember_row(now.row);
+  ticks_restart();
 }
 
 // --- Refresh indicator -------------------------------------------------------
@@ -596,6 +688,7 @@ static void update_refresh_bar(void) {
 // explanation in project_list.c.
 static void touch_settled(void) {
   if (!s_menu) { return; }
+  ticks_restart();
   GRect frame = layer_get_frame(menu_layer_get_layer(s_menu));
   int row = touch_nav_row_at(s_menu, GPoint(frame.size.w / 2, frame.origin.y + frame.size.h / 2),
                              get_num_rows(s_menu, 0, NULL), get_cell_height);
@@ -604,6 +697,7 @@ static void touch_settled(void) {
     // MenuRowAlignNone does not scroll, and without a scroll the menu never
     // repaints — the highlight would stay invisible until the next button press.
     layer_mark_dirty(menu_layer_get_layer(s_menu));
+    remember_selection();
   }
 }
 
@@ -720,7 +814,7 @@ static void window_appear(Window *window) {
   apply_colors();
   s_shown = true;
   header_bar_set_active(s_header, s_title, HEADER_COUNT_TASKS);   // project / Today / label name
-  update_refresh_bar();
+  task_list_reload();   // the list may have changed underneath a menu or the detail view
   marquee_start();
   touch_nav_set_settled_handler(touch_settled);
 }
@@ -728,7 +822,7 @@ static void window_disappear(Window *window) {
   s_shown = false;
   touch_nav_reset();
   marquee_stop();
-  pending_commit();   // finalize a quick-complete if the user navigates away mid-window
+  complete_ticked();   // no more waiting once the user leaves
 }
 
 void task_list_push(const char *list_id, const char *title, TaskListMode mode) {
@@ -737,6 +831,9 @@ void task_list_push(const char *list_id, const char *title, TaskListMode mode) {
   strncpy(s_title, title ? title : "", sizeof(s_title) - 1);
   s_title[sizeof(s_title) - 1] = '\0';
   s_mode = mode;
+  s_keep_id[0] = '\0';
+  s_keep_row = 0;
+  s_row_count = 0;
 
   // Paint the Vandaag list instantly from cache (other lists still fetch cold);
   // the background fetch overwrites it when it lands.
@@ -761,7 +858,7 @@ void task_list_push(const char *list_id, const char *title, TaskListMode mode) {
 
 void task_list_reload(void) {
   apply_colors();
-  if (s_menu) menu_layer_reload_data(s_menu);
+  sync_list();
   update_refresh_bar();
 }
 

@@ -45,8 +45,8 @@ stays on the phone and is never sent to the watch.
   and **labels** (shown as coloured badges).
 - **Subtasks** — a task's open subtasks are listed in its detail view, each with a checkbox.
   Tap one to tick it off, or walk the rows with **Up/Down** (they page through the text
-  first, then step row by row) and press **Select** — either way a short **Undo** window
-  runs before it is sent to Todoist. **Add subtask** — in the task menu or behind a long
+  first, then step row by row) and press **Select** — you can tick
+  several, and undo each, before they are completed together as in Quick-complete. **Add subtask** — in the task menu or behind a long
   press of Select in the detail view — dictates a new one straight into that task. A task row in a list
   shows how many open subtasks it has; the subtasks themselves stay out of the list, so a
   project shows its top-level tasks only. Today and label lists still show a subtask in its
@@ -65,7 +65,9 @@ stays on the phone and is never sent to the watch.
 - **Complete / delete** — select a task to open its menu: **Complete** closes it in Todoist
   (instantly, no waiting), or **Delete** (with a confirmation) removes it.
 - **Quick-complete** *(optional)* — turn it on in the phone settings and a single **Select**
-  ticks a task off, with a short **Undo** window; long-press still opens the menu.
+  ticks a task off; long-press still opens the menu. Ticked tasks stay in place, crossed out,
+  and pressing one again undoes it. They are completed together once you leave the watch alone
+  for four seconds, or when you leave the list.
 - **Sound on completion** *(optional)* — a short two-note tone when a task is ticked off,
   on top of the vibration. Silent during Quiet Time or when the watch speaker is muted.
 - **Background** — light, dark, or following the watch's own Dark Mode (PebbleOS 4.47 and later;

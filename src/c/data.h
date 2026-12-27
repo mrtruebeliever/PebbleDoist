@@ -1,11 +1,12 @@
 #pragma once
 #include <pebble.h>
 
-// Fixed capacities — no malloc on the watch.
+// The most of each the watch takes. The task list and the subtasks are as big as
+// they need to be (data.c); the rest has a fixed size.
 #define MAX_PROJECTS    16
 #define MAX_TASKS       64
 #define MAX_LABELS      32
-#define MAX_SUBTASKS    12   // subtasks shown for the open task's detail view
+#define MAX_SUBTASKS    24   // subtasks shown for the open task's detail view
 #define PROJ_ID_LEN     24   // Todoist project id (v2 ~10 digits; room to spare)
 #define PROJ_NAME_LEN   32
 #define TASK_ID_LEN     24   // Todoist task id
@@ -57,7 +58,6 @@ typedef struct {
 typedef struct {
   char id[TASK_ID_LEN];
   char title[SUB_TITLE_LEN];
-  bool done;                   // ticked on the watch, pending its undo window
 } Subtask;
 
 // One Todoist label shown in the label-filter list.
@@ -86,10 +86,24 @@ Project *data_project(int i);             // by index, NULL if out of range
 
 // --- Tasks of the currently-viewed list --------------------------------------
 int   data_task_count(void);
-void  data_set_task_count(int n);         // clamps to MAX_TASKS
 void  data_clear_tasks(void);
 Task *data_task(int i);                   // by index, NULL if out of range
 bool  data_remove_task_by_id(const char *id);  // optimistic removal; true if found
+
+// --- A list coming in from the phone -----------------------------------------
+// The phone sends a list as a head with its size, then one task per message.
+// Over an empty list the rows appear as they arrive. Over a list that is on
+// screen they are collected on the side, and data_tasks_finish() swaps them in
+// at once: the old rows stay put until then. Without the memory for that, the
+// old rows make way and the new ones appear as they arrive; a list that does not
+// fit even then is cut short.
+void  data_tasks_begin(int total);
+Task *data_task_incoming(int i);          // the record to fill in, NULL if out of range
+void  data_set_incoming_section(int i, int section);
+bool  data_tasks_collecting(void);        // being collected on the side
+bool  data_tasks_complete(void);          // the last one is in
+void  data_tasks_finish(void);
+void  data_tasks_drop(void);              // forget what has been collected so far
 
 // --- Sections of the currently-viewed project --------------------------------
 // A project's tasks arrive grouped by Todoist section: the unsectioned ones
@@ -97,15 +111,15 @@ bool  data_remove_task_by_id(const char *id);  // optimistic removal; true if fo
 // or 1..data_section_count(). Kept beside the tasks rather than in Task, so the
 // persisted Vandaag cache keeps its record size. Cleared with the tasks.
 int         data_section_count(void);
-// Names and ids separated by '\n'; states is one '0' or '1' (folded) per section.
+// For the list coming in. Names and ids separated by '\n'; states is one '0' or '1' (folded) per section.
 void        data_set_sections(const char *names, const char *ids, const char *states);
 const char *data_section_name(int section);          // 1-based; "" if out of range
 const char *data_section_id(int section);            // 1-based; "" if out of range
 bool        data_section_collapsed(int section);
-void        data_set_section_collapsed(int section, bool collapsed);
+// By id: on the list shown and on one coming in alike.
+void        data_set_section_collapsed(const char *section_id, bool collapsed);
 int         data_section_task_count(int section);    // its tasks that have arrived
 int         data_task_section(int i);
-void        data_set_task_section(int i, int section);
 
 // --- Labels (label-filter list) ----------------------------------------------
 int    data_label_count(void);
@@ -127,8 +141,13 @@ const char *data_detail_labels(void);     // comma-separated label names
 // Streamed by the phone alongside the detail reply; cleared when a new detail is
 // requested. Only open subtasks are sent (a completed one drops off the list).
 int      data_subtask_count(void);
-void     data_set_subtask_count(int n);   // clamps to MAX_SUBTASKS
 void     data_clear_subtasks(void);
+// Coming in from the phone, the same way as the tasks above.
+void     data_subtasks_begin(int total);
+Subtask *data_subtask_incoming(int i);
+bool     data_subtasks_collecting(void);
+bool     data_subtasks_complete(void);
+void     data_subtasks_finish(void);
+void     data_subtasks_drop(void);
 Subtask *data_subtask(int i);             // by index, NULL if out of range
-Subtask *data_subtask_by_id(const char *id);
 bool     data_remove_subtask_by_id(const char *id);  // optimistic removal
