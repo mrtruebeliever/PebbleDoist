@@ -31,7 +31,7 @@ FEATURES
   are looking at. Bound to Quick Launch, one press starts the dictation.
 • Complete or delete — a task's menu completes it in Todoist right away, or
   deletes it after a confirmation. Optional quick-complete turns a single press
-  into a tick, with an undo window.
+  into a tick: tick several in a row, and press again to undo one.
 • Touchscreen on Pebble Time 2: tap a row to open it or tick it off, drag to
   scroll, swipe right to go back. One tap is enough everywhere. The buttons keep
   working exactly as they did.
