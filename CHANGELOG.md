@@ -12,7 +12,8 @@ All notable changes to PebbleDoist are documented here. The format is based on
   (`14:00-14:30`) instead of the date; the end comes from the duration in Todoist
   ([#5](https://github.com/mrtruebeliever/PebbleDoist/issues/5)).
 - The task planned for this moment is marked with a bar and a bold time, and the mark follows
-  the clock while the list is open. Only tasks with a duration can be marked.
+  the clock while the list is open. A task without a duration (Todoist has those on its paid
+  plans only) counts until the next one starts, for an hour at most.
 - Setting **Open Today at the current task** (off by default): Today opens at the task planned
   now, or else at the next one.
 

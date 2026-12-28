@@ -117,13 +117,22 @@ static bool list_ready(void) {
 // The watch follows the clock by itself, also on a list saved earlier: it knows
 // when each task starts and how long it takes.
 
-// Whether the task is planned for this moment. Only a task with a length can be:
-// for one that just starts at 14:00 nobody knows when it is over.
+// Whether the task is planned for this moment. Without a length (Todoist only has
+// those on its paid plans) nobody knows when it is over: it then counts until the
+// next task starts, and for an hour at most.
+#define NOW_WITHOUT_LENGTH SECONDS_PER_HOUR
 static bool is_now(int i) {
   if (s_mode != TASK_LIST_TODAY) return false;
   TaskTime t = data_task_time(i);
   uint32_t now = time(NULL);
-  return t.minutes > 0 && now >= t.start && now < t.start + t.minutes * SECONDS_PER_MINUTE;
+  if (!t.start || t.minutes == MINUTES_WHOLE_DAY || now < t.start) return false;
+  if (t.minutes > 0) return now < t.start + t.minutes * SECONDS_PER_MINUTE;
+  if (now >= t.start + NOW_WITHOUT_LENGTH) return false;
+  for (int j = 0; j < data_task_count(); j++) {
+    TaskTime other = data_task_time(j);
+    if (other.minutes != MINUTES_WHOLE_DAY && other.start > t.start && other.start <= now) return false;
+  }
+  return true;
 }
 
 // The bottom line of a task row. In Vandaag a task of today goes without its
