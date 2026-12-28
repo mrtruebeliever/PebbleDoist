@@ -27,6 +27,7 @@ static int  s_lang = LANG_EN;
 static int  s_font_size = FONT_SIZE_AUTO;
 static bool s_quick_complete = false;
 static bool s_done_sound = false;
+static bool s_jump_now = false;
 static int  s_start_view = START_VIEW_OVERVIEW;
 static char s_default_proj_id[PROJ_ID_LEN]   = "";
 static char s_default_proj_name[PROJ_NAME_LEN] = "";
@@ -38,6 +39,7 @@ static char s_req_task_list[LIST_ID_LEN] = "";
 static bool s_req_task_waiting = false;   // the outbox was busy; ask again once it is free
 static int  s_proj_total = -1;
 static int  s_task_total = -1;
+static bool s_task_fresh = false;         // the list asked for has come in
 static int  s_sub_total = -1;
 
 // Completed tasks the phone does not have yet: their ids separated by '\n'. The
@@ -98,6 +100,7 @@ int         config_lang(void)                { return s_lang; }
 int         config_font_size(void)           { return effective_font_size(s_font_size); }
 bool        config_quick_complete(void)      { return s_quick_complete; }
 bool        config_done_sound(void)          { return s_done_sound; }
+bool        config_jump_now(void)            { return s_jump_now; }
 int         config_start_view(void)          { return s_start_view; }
 const char *config_default_project_id(void)  { return s_default_proj_id; }
 const char *config_default_project_name(void){ return s_default_proj_name; }
@@ -117,6 +120,7 @@ void config_load(void) {
   if (persist_exists(PERSIST_DONE_SOUND)) {
     s_done_sound = persist_read_int(PERSIST_DONE_SOUND) != 0;
   }
+  s_jump_now = persist_exists(PERSIST_JUMP_NOW) && persist_read_int(PERSIST_JUMP_NOW) != 0;
   if (persist_exists(PERSIST_START_VIEW)) {
     s_start_view = persist_read_int(PERSIST_START_VIEW);
     if (s_start_view < 0 || s_start_view > START_VIEW_PROJECT) {
@@ -183,6 +187,11 @@ static void apply_task(DictionaryIterator *iter) {
   if (subs > 255) subs = 255;
   tk->sub_count = (uint8_t)subs;
   data_set_incoming_section(idx, (t = dict_find(iter, MESSAGE_KEY_TASK_SECTION)) ? tuple_int(t) : 0);
+  if ((t = dict_find(iter, MESSAGE_KEY_TASK_START))) {
+    TaskTime time = { .start = tuple_int(t), .minutes = MINUTES_WHOLE_DAY };
+    if ((t = dict_find(iter, MESSAGE_KEY_TASK_MINUTES))) time.minutes = (int16_t)tuple_int(t);
+    data_set_incoming_time(idx, time);
+  }
 }
 
 // Copies one subtask out of a per-subtask AppMessage (detail view stream).
@@ -258,6 +267,10 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
   if ((t = dict_find(iter, MESSAGE_KEY_DONE_SOUND))) {
     s_done_sound = tuple_int(t) != 0;
     persist_write_int(PERSIST_DONE_SOUND, s_done_sound ? 1 : 0);
+  }
+  if ((t = dict_find(iter, MESSAGE_KEY_JUMP_NOW))) {
+    s_jump_now = tuple_int(t) != 0;
+    persist_write_int(PERSIST_JUMP_NOW, s_jump_now ? 1 : 0);
   }
 
   // Persisted quick-launch settings from Clay.
@@ -336,6 +349,7 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
     data_tasks_finish();
     cache_save_tasks(s_req_task_list);
     s_task_total = -1;
+    s_task_fresh = true;
   }
   if (s_sub_total >= 0 && data_subtasks_complete()) {
     data_subtasks_finish();
@@ -394,6 +408,7 @@ void config_request_tasks(const char *project_id) {
   }
 
   drop_incoming_tasks();
+  s_task_fresh = false;
 
   // Completions first, so the list that comes back is without those tasks.
   if (s_closes[0]) {
@@ -412,6 +427,7 @@ void config_request_tasks(const char *project_id) {
 }
 
 bool config_list_arriving(void) { return s_task_total >= 0; }
+bool config_list_fresh(void)    { return s_task_fresh; }
 
 void config_request_labels(void) {
   DictionaryIterator *out;

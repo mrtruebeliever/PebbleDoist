@@ -13,14 +13,19 @@ typedef struct {
 // room for the largest list would be 12 KB, out of the 64 a Pebble 2 Duo has. It
 // also leaves room to collect a refreshed list next to the one on screen.
 typedef struct {
-  Section sections[MAX_SECTIONS];
+  Section *sections;  // NULL without any
   int     section_count;
   int     room;      // records there is room for
   int     count;
-  struct { Task task; uint8_t section; } rows[];
+  struct { Task task; uint8_t section; TaskTime time; } rows[];
 } TaskList;
 static TaskList *s_tasks = NULL;       // the list shown (NULL = no tasks)
 static TaskList *s_tasks_next = NULL;  // the one being collected on the side
+
+static void free_tasks(TaskList *l) {
+  if (l) free(l->sections);
+  free(l);
+}
 
 static Label   s_labels[MAX_LABELS];
 static int     s_label_count = 0;
@@ -102,13 +107,17 @@ int data_task_count(void) { return s_tasks ? s_tasks->count : 0; }
 
 void data_clear_tasks(void) {
   data_tasks_drop();
-  free(s_tasks);
+  free_tasks(s_tasks);
   s_tasks = NULL;
 }
 
 Task *data_task(int i) {
   if (i < 0 || i >= data_task_count()) return NULL;
   return &s_tasks->rows[i].task;
+}
+
+TaskTime data_task_time(int i) {
+  return data_task(i) ? s_tasks->rows[i].time : (TaskTime){ 0, 0 };
 }
 
 bool data_remove_task_by_id(const char *id) {
@@ -181,6 +190,11 @@ void data_set_incoming_section(int i, int section) {
   l->rows[i].section = (uint8_t)section;
 }
 
+void data_set_incoming_time(int i, TaskTime time) {
+  TaskList *l = incoming_tasks();
+  if (l && i >= 0 && i < l->room) l->rows[i].time = time;
+}
+
 bool data_tasks_collecting(void) { return s_tasks_next != NULL; }
 
 bool data_tasks_complete(void) {
@@ -190,13 +204,13 @@ bool data_tasks_complete(void) {
 
 void data_tasks_finish(void) {
   if (!s_tasks_next) return;
-  free(s_tasks);
+  free_tasks(s_tasks);
   s_tasks = s_tasks_next;
   s_tasks_next = NULL;
 }
 
 void data_tasks_drop(void) {
-  free(s_tasks_next);
+  free_tasks(s_tasks_next);
   s_tasks_next = NULL;
 }
 
@@ -225,8 +239,13 @@ void data_set_sections(const char *names, const char *ids, const char *states) {
   TaskList *l = incoming_tasks();
   if (!l) return;
   size_t n = states ? strlen(states) : 0;
+  int count = names && names[0] ? 1 : 0;
+  for (const char *p = names; count && count < MAX_SECTIONS && (p = strchr(p, '\n')); p++) count++;
+  free(l->sections);
+  l->sections = count ? calloc(count, sizeof(Section)) : NULL;
+  if (!l->sections) count = 0;
   int i = 0;
-  for (; i < MAX_SECTIONS && copy_line(names, i, l->sections[i].name, SECTION_NAME_LEN); i++) {
+  for (; i < count && copy_line(names, i, l->sections[i].name, SECTION_NAME_LEN); i++) {
     copy_line(ids, i, l->sections[i].id, SECTION_ID_LEN);
     l->sections[i].collapsed = (size_t)i < n && states[i] == '1';
   }

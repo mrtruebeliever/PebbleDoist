@@ -17,6 +17,7 @@ void task_list_push(const char *list_id, const char *title, TaskListMode mode);
 
 void task_list_reload(void);
 bool task_list_is_shown(void);
+void task_list_minute(void);   // call every minute: Vandaag marks the current task
 
 // Raw touch, forwarded from the app-wide subscription while this window is on top.
 bool task_list_is_top(void);

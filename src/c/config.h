@@ -10,6 +10,7 @@
 #define PERSIST_QUICK_COMPLETE   6
 #define PERSIST_DONE_SOUND       7
 #define PERSIST_BACKGROUND       8
+#define PERSIST_JUMP_NOW         9
 
 // Task-list text size (mirrors the Clay FONT_SIZE select).
 #define FONT_SIZE_SMALL   0
@@ -38,6 +39,9 @@ bool        config_quick_complete(void);
 // True when completing a task also plays a short "done" sound. Default false.
 bool        config_done_sound(void);
 
+// True when Vandaag opens at the current task rather than at the top. Default false.
+bool        config_jump_now(void);
+
 // Current quick-launch settings (valid after config_load / config_inbox_received).
 int         config_start_view(void);
 const char *config_default_project_id(void);    // "" if unset; may be TODAY_PROJECT_ID
@@ -54,6 +58,8 @@ void config_inbox_received(DictionaryIterator *iter, void *context);
 void config_request_tasks(const char *project_id);  // load a list; TODAY_PROJECT_ID for Vandaag
 // True from the head of a task list until its last task.
 bool config_list_arriving(void);
+// True once the list last asked for is in, and not just a saved copy of it.
+bool config_list_fresh(void);
 void config_request_labels(void);                   // load the label list
 void config_request_task_detail(const char *task_id); // fetch one task's description + labels
 void config_add_task(const char *project_id, const char *content);

@@ -84,7 +84,10 @@
       "PROJECT_SORT",
       "SECTIONS_COLLAPSED",
       "TIMELINE_ALLDAY",
-      "BACKGROUND"
+      "BACKGROUND",
+      "TASK_START",
+      "TASK_MINUTES",
+      "JUMP_NOW"
     ],
     "resources": {
       "media": [

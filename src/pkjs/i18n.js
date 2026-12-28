@@ -12,6 +12,7 @@ var L = {
     font_auto: 'Automatic (watch text size)', font_small: 'Small', font_medium: 'Medium', font_large: 'Large',
     qc_label: 'Quick-complete', qc_desc: 'Press Select on a task to complete it right away (long-press opens the menu). Off: Select opens the menu.',
     ds_label: 'Sound on completion', ds_desc: 'A short tone when you complete a task. Silent during Quiet Time or when the watch speaker is muted.',
+    jn_label: 'Open Today at the current task', jn_desc: 'Today opens at the task that is planned now, or else at the next one. Tasks need a time in Todoist, and a duration to count as planned now. Off: Today opens at the top.',
     projects_heading: 'Projects on the watch', projects_desc: 'Choose which lists appear on the watch.', projects_label: 'Projects',
     ql_heading: 'On Quick Launch', ql_desc: 'What the app shows when opened via Quick Launch (a normal launch always shows the overview).',
     start_label: 'Start screen', start_overview: 'Project overview', start_dictate: 'Dictate right away', start_project: 'Tasks of default project',
@@ -33,6 +34,7 @@ var L = {
     font_auto: 'Automatisch (tekstgrootte horloge)', font_small: 'Klein', font_medium: 'Normaal', font_large: 'Groot',
     qc_label: 'Snel afvinken', qc_desc: 'Druk op Select bij een taak om ze meteen af te vinken (lang indrukken opent het menu). Uit: Select opent het menu.',
     ds_label: 'Geluid bij afvinken', ds_desc: 'Een kort toontje als je een taak afvinkt. Stil tijdens Quiet Time of als de speaker van het horloge gedempt is.',
+    jn_label: 'Vandaag openen bij de huidige taak', jn_desc: 'Vandaag opent bij de taak die nu gepland staat, of anders bij de volgende. Taken hebben daarvoor een uur nodig in Todoist, en een duur om als \'nu\' te tellen. Uit: Vandaag opent bovenaan.',
     projects_heading: 'Projecten op het horloge', projects_desc: 'Kies welke lijsten op de watch verschijnen.', projects_label: 'Projecten',
     ql_heading: 'Bij Quick Launch', ql_desc: 'Wat de app toont als je ze via Quick Launch opent (een gewone start toont altijd het overzicht).',
     start_label: 'Startscherm', start_overview: 'Projectoverzicht', start_dictate: 'Direct inspreken', start_project: 'Taken van standaardproject',
@@ -54,6 +56,7 @@ var L = {
     font_auto: 'Automatique (taille du texte de la montre)', font_small: 'Petit', font_medium: 'Moyen', font_large: 'Grand',
     qc_label: 'Complétion rapide', qc_desc: 'Appuyez sur Sélection sur une tâche pour la terminer aussitôt (appui long ouvre le menu). Désactivé : Sélection ouvre le menu.',
     ds_label: 'Son à la complétion', ds_desc: 'Un court son quand vous terminez une tâche. Muet pendant Quiet Time ou si le haut-parleur de la montre est coupé.',
+    jn_label: 'Ouvrir Aujourd\'hui sur la tâche en cours', jn_desc: 'Aujourd\'hui s\'ouvre sur la tâche prévue maintenant, sinon sur la suivante. Les tâches doivent avoir une heure dans Todoist, et une durée pour compter comme en cours. Désactivé : ouverture en haut de la liste.',
     projects_heading: 'Projets sur la montre', projects_desc: 'Choisissez les listes à afficher sur la montre.', projects_label: 'Projets',
     ql_heading: 'Au lancement rapide', ql_desc: 'Ce que l\'app affiche quand elle est ouverte via Quick Launch (un lancement normal affiche toujours l\'aperçu).',
     start_label: 'Écran de démarrage', start_overview: 'Aperçu des projets', start_dictate: 'Dicter directement', start_project: 'Tâches du projet par défaut',
@@ -75,6 +78,7 @@ var L = {
     font_auto: 'Automatisch (Textgröße der Uhr)', font_small: 'Klein', font_medium: 'Mittel', font_large: 'Groß',
     qc_label: 'Schnell-Erledigen', qc_desc: 'Auf einer Aufgabe Select drücken, um sie sofort zu erledigen (langer Druck öffnet das Menü). Aus: Select öffnet das Menü.',
     ds_label: 'Ton beim Erledigen', ds_desc: 'Ein kurzer Ton, wenn du eine Aufgabe erledigst. Stumm während Quiet Time oder wenn der Lautsprecher der Uhr stummgeschaltet ist.',
+    jn_label: 'Heute bei der aktuellen Aufgabe öffnen', jn_desc: 'Heute öffnet bei der Aufgabe, die jetzt geplant ist, sonst bei der nächsten. Dafür brauchen Aufgaben in Todoist eine Uhrzeit, und eine Dauer, um als aktuell zu gelten. Aus: Heute öffnet ganz oben.',
     projects_heading: 'Projekte auf der Uhr', projects_desc: 'Wähle, welche Listen auf der Uhr erscheinen.', projects_label: 'Projekte',
     ql_heading: 'Bei Quick Launch', ql_desc: 'Was die App beim Öffnen über Quick Launch zeigt (ein normaler Start zeigt immer die Übersicht).',
     start_label: 'Startbildschirm', start_overview: 'Projektübersicht', start_dictate: 'Sofort diktieren', start_project: 'Aufgaben des Standardprojekts',
@@ -96,6 +100,7 @@ var L = {
     font_auto: 'Automático (tamaño de texto del reloj)', font_small: 'Pequeño', font_medium: 'Mediano', font_large: 'Grande',
     qc_label: 'Completar rápido', qc_desc: 'Pulsa Select en una tarea para completarla al instante (mantén pulsado para el menú). Desactivado: Select abre el menú.',
     ds_label: 'Sonido al completar', ds_desc: 'Un tono breve al completar una tarea. Silencio durante Quiet Time o si el altavoz del reloj está silenciado.',
+    jn_label: 'Abrir Hoy en la tarea actual', jn_desc: 'Hoy se abre en la tarea prevista para ahora o, si no hay, en la siguiente. Las tareas necesitan una hora en Todoist, y una duración para contar como actual. Desactivado: Hoy se abre arriba del todo.',
     projects_heading: 'Proyectos en el reloj', projects_desc: 'Elige qué listas aparecen en el reloj.', projects_label: 'Proyectos',
     ql_heading: 'Con Quick Launch', ql_desc: 'Lo que muestra la app al abrirla con Quick Launch (un inicio normal siempre muestra el resumen).',
     start_label: 'Pantalla de inicio', start_overview: 'Resumen de proyectos', start_dictate: 'Dictar directamente', start_project: 'Tareas del proyecto predeterminado',
@@ -159,7 +164,10 @@ function buildConfig(langIdx, allProjects, snap) {
       { type: 'text', defaultValue: s.qc_desc },
       { type: 'toggle', messageKey: 'DONE_SOUND', label: s.ds_label,
         defaultValue: !!snap.doneSound },
-      { type: 'text', defaultValue: s.ds_desc }
+      { type: 'text', defaultValue: s.ds_desc },
+      { type: 'toggle', messageKey: 'JUMP_NOW', label: s.jn_label,
+        defaultValue: !!snap.jumpNow },
+      { type: 'text', defaultValue: s.jn_desc }
     ] }
   ];
 

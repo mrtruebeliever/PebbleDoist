@@ -1,6 +1,7 @@
 #include "header_bar.h"
 #include "data.h"
 #include "theme.h"
+#include "task_list.h"
 
 static GBitmap    *s_icon   = NULL;
 static Layer      *s_active = NULL;    // the header currently on screen (tick/refresh target)
@@ -113,6 +114,7 @@ static void header_update(Layer *layer, GContext *ctx) {
 
 static void tick_handler(struct tm *tick_time, TimeUnits units_changed) {
   appearance_tick();
+  task_list_minute();
   if (s_active) { layer_mark_dirty(s_active); }
 }
 

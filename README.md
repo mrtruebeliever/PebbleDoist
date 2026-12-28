@@ -32,7 +32,11 @@ stays on the phone and is never sent to the watch.
   **Labels** row. The accent **top bar** shows the app icon, where you are, the number of open
   tasks and the time.
 - **Today** — everything due today or overdue; items are prefixed with their list name
-  (e.g. `Work · Review the quote`). Each task row shows its **due date** on a line under the title.
+  (e.g. `Work · Review the quote`). It reads as a day plan: overdue tasks first, then today's in
+  the order they start, then those without a time. A task of today shows its start and, with a
+  duration in Todoist, its end (`14:00-14:30`); an overdue one shows its **due date**. The task
+  planned for this moment has a bar beside it. Optionally Today opens right there, or at the
+  next task (phone settings).
 - **Sections** — a list's tasks are grouped under their Todoist **section** headers, in
   Todoist's order: tasks without a section first, then each section that has open tasks.
   **Select** or a tap on a header folds the section, leaving its name and the number of tasks;
@@ -140,7 +144,8 @@ stalling under WSL2.
   ACK, so the inbox never overflows; a task's description + labels are fetched separately when
   its detail view opens. When enabled, it also pushes timeline pins to the Rebble timeline web
   API (`getTimelineToken` → `PUT`/`DELETE /v1/user/pins/{id}`), keyed by task id.
-- `src/pkjs/due.js` (reading a due date), `projects.js` (order of the lists), `sections.js`
+- `src/pkjs/due.js` (reading a due date), `today.js` (order and times of the Today list),
+  `projects.js` (order of the lists), `sections.js`
   (which sections are folded, kept on the phone) — tests in `tools/test/`, run with `node`.
 - `src/pkjs/i18n.js` — translations and the Clay settings page; the list checkboxes are
   generated at runtime from your live Todoist lists.

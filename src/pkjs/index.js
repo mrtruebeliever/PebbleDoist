@@ -5,6 +5,7 @@ var parseDue = require('./due').parseDue;
 var projects = require('./projects');
 var sectionState = require('./sections');
 var closes = require('./closes');
+var today = require('./today');
 
 // LANG stores the raw setting: '255' = Automatic (follow watch locale), or '0'..'4'.
 function getLangRaw() { var v = localStorage.getItem('LANG'); return (v == null || v === '') ? '255' : v; }
@@ -68,6 +69,8 @@ function getQuickComplete() { return localStorage.getItem('QUICK_COMPLETE') === 
 // Background on the watch: 0=light (default), 1=dark, 2=as the watch (mirrors appearance.h).
 function getBackground() { return parseInt(localStorage.getItem('BACKGROUND'), 10) || 0; }
 function getDoneSound() { return localStorage.getItem('DONE_SOUND') === '1'; }
+// Today opens at the current task rather than at the top. Default off.
+function getJumpNow() { return localStorage.getItem('JUMP_NOW') === '1'; }
 
 // Order of the project list (see projects.js). Default: as in Todoist.
 function getProjectSort() {
@@ -234,6 +237,10 @@ function streamTasks(load, listId, tasks, todayCount, sections) {
       msg[keys.TASK_DONE] = t.done ? 1 : 0;
       if (t.sub) { msg[keys.TASK_SUBCOUNT] = t.sub; }   // omitted when 0 (the watch's default)
       if (t.section) { msg[keys.TASK_SECTION] = t.section; }
+      if (t.time) {   // Today only; no minutes = the whole day
+        msg[keys.TASK_START] = t.time.start;
+        if (t.time.minutes !== undefined) { msg[keys.TASK_MINUTES] = t.time.minutes; }
+      }
       sendRecord(msg, 'task ' + i, function () { i++; next(); });
     }
     next();
@@ -317,16 +324,19 @@ var DUE_MONTHS = {
 function localeFor(langIdx) { return ['en','nl','fr','de','es'][langIdx] || 'en'; }
 
 // Compact human-readable due label from a Todoist task's `due` object; '' if none.
-function formatDue(due) {
+// With `minutes`, the time it ends is added.
+function formatDue(due, minutes) {
   if (!due) { return ''; }
   var mon = DUE_MONTHS[localeFor(getPageLang())] || DUE_MONTHS.en;
   function dm(d, mIdx) { return d + ' ' + (mon[mIdx] || ''); }
+  function hm(d) { return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
   var parsed = parseDue(due);
   if (parsed) {
     var dt = parsed.when;
     var label = dm(dt.getDate(), dt.getMonth());
     if (!parsed.timed) { return label; }
-    return label + ' ' + ('0' + dt.getHours()).slice(-2) + ':' + ('0' + dt.getMinutes()).slice(-2);
+    label += ' ' + hm(dt);
+    return minutes ? label + '-' + hm(new Date(dt.getTime() + minutes * 60000)) : label;
   }
   return String(due.string || '');
 }
@@ -356,8 +366,9 @@ function topLevelCount(raw) {
 // `prefixProject` adds "Project · " for the mixed Vandaag view. `dropChildren`
 // leaves subtasks out of the list — they belong to their parent's detail view.
 // The cross-project views (Today, label) keep them: a subtask due today is a
-// task the user has to see, exactly as in Todoist itself.
-function mapTasks(raw, prefixProject, dropChildren) {
+// task the user has to see, exactly as in Todoist itself. `withTimes` (Today) adds
+// when each task starts and how long it takes.
+function mapTasks(raw, prefixProject, dropChildren, withTimes) {
   var counts = subCounts(raw);
   var out = [];
   (raw || []).forEach(function (t) {
@@ -369,7 +380,9 @@ function mapTasks(raw, prefixProject, dropChildren) {
     }
     var done = t.is_completed || t.checked || t.completed || false;
     out.push({
-      id: t.id, title: title, done: !!done, due: formatDue(t.due),
+      id: t.id, title: title, done: !!done,
+      due: formatDue(t.due, withTimes ? today.minutesOf(t) : 0),
+      time: withTimes ? today.timeOf(t) : null,
       sub: counts[String(t.id)] || 0,
       sectionId: t.section_id ? String(t.section_id) : '',
       order: Number(t.child_order !== undefined ? t.child_order : t.order) || 0
@@ -451,7 +464,8 @@ function loadTasks(projectId) {
     raw = closer.without(raw);
     if (raw === null) { sendLoad(LOAD_ERROR); return; }
     if (!mixed) { taskCache[projectId] = raw; }
-    streamTasks(load, projectId, mapTasks(raw, mixed, !mixed), isToday ? raw.length : undefined);
+    var shown = isToday ? today.arrange(raw, new Date(), MAX_TASKS) : raw;
+    streamTasks(load, projectId, mapTasks(shown, mixed, !mixed, isToday), isToday ? raw.length : undefined);
   }
   if (isToday) {
     getTodayTasks(done);
@@ -883,6 +897,7 @@ function settingsSnapshot() {
     fontSize: getFontSize(),
     quickComplete: getQuickComplete(),
     doneSound: getDoneSound(),
+    jumpNow: getJumpNow(),
     background: getBackground(),
     startView: getStartView(),
     defId: getDefId(),
@@ -922,6 +937,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   if (!(fontSize >= 0 && fontSize <= 3)) { fontSize = 3; }
   var quickComplete = !!pick('QUICK_COMPLETE');
   var doneSound = !!pick('DONE_SOUND');
+  var jumpNow = !!pick('JUMP_NOW');
   var background = parseInt(pick('BACKGROUND'), 10) || 0;
   var startView = parseInt(pick('START_VIEW'), 10) || 0;
   var defId = (pick('DEFAULT_PROJECT') || '').toString();
@@ -942,6 +958,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   localStorage.setItem('QUICK_COMPLETE', quickComplete ? '1' : '0');
   localStorage.setItem('BACKGROUND', String(background));
   localStorage.setItem('DONE_SOUND', doneSound ? '1' : '0');
+  localStorage.setItem('JUMP_NOW', jumpNow ? '1' : '0');
   localStorage.setItem('START_VIEW', String(startView));
   localStorage.setItem('DEF_ID', defId);
   localStorage.setItem('DEF_NAME', defName);
@@ -962,6 +979,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
   msg[keys.QUICK_COMPLETE] = quickComplete ? 1 : 0;
   msg[keys.BACKGROUND] = background;
   msg[keys.DONE_SOUND] = doneSound ? 1 : 0;
+  msg[keys.JUMP_NOW] = jumpNow ? 1 : 0;
   msg[keys.START_VIEW] = startView;
   msg[keys.DEFAULT_PROJECT_ID] = defId;
   msg[keys.DEFAULT_PROJECT_NAME] = defName;
