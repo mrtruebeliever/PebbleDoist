@@ -54,6 +54,13 @@ typedef struct {
   uint8_t sub_count;           // open subtasks (0 = none)
 } Task;
 
+// When a task of the Vandaag list is planned.
+#define MINUTES_WHOLE_DAY (-1)
+typedef struct {
+  uint32_t start;    // a time_t in half the room; 0 = not known, local midnight for a whole-day task
+  int16_t  minutes;  // how long it takes; 0 = Todoist has no length for it
+} TaskTime;
+
 // One open subtask of the task whose detail view is open.
 typedef struct {
   char id[TASK_ID_LEN];
@@ -89,6 +96,9 @@ int   data_task_count(void);
 void  data_clear_tasks(void);
 Task *data_task(int i);                   // by index, NULL if out of range
 bool  data_remove_task_by_id(const char *id);  // optimistic removal; true if found
+// Vandaag only. Beside the task rather than in it, for the same reason as the
+// sections below: the saved list of earlier versions stays readable.
+TaskTime data_task_time(int i);
 
 // --- A list coming in from the phone -----------------------------------------
 // The phone sends a list as a head with its size, then one task per message.
@@ -100,6 +110,7 @@ bool  data_remove_task_by_id(const char *id);  // optimistic removal; true if fo
 void  data_tasks_begin(int total);
 Task *data_task_incoming(int i);          // the record to fill in, NULL if out of range
 void  data_set_incoming_section(int i, int section);
+void  data_set_incoming_time(int i, TaskTime time);
 bool  data_tasks_collecting(void);        // being collected on the side
 bool  data_tasks_complete(void);          // the last one is in
 void  data_tasks_finish(void);

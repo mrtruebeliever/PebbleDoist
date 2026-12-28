@@ -41,6 +41,9 @@ var f = new Function('parseDue', 'getPageLang',
   'return { formatDue: formatDue, taskPinTime: taskPinTime };')(parseDue, function () { return 1; });
 assert.strictEqual(f.formatDue({ date: '2026-12-23' }), '23 dec');
 assert.strictEqual(f.formatDue({ date: '2026-12-23T15:30:00' }), '23 dec 15:30');
+assert.strictEqual(f.formatDue({ date: '2026-12-23T15:30:00' }, 45), '23 dec 15:30-16:15');
+assert.strictEqual(f.formatDue({ date: '2026-12-23T23:30:00' }, 60), '23 dec 23:30-00:30');
+assert.strictEqual(f.formatDue({ date: '2026-12-23' }, 45), '23 dec');
 assert.strictEqual(f.formatDue({ string: 'elke dag' }), 'elke dag');
 assert.strictEqual(f.formatDue(null), '');
 assert.strictEqual(f.taskPinTime({ due: { date: '2026-12-23' } }, true).toISOString(), '2026-12-23T07:00:00.000Z');

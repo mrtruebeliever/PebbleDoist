@@ -112,6 +112,65 @@ static bool list_ready(void) {
   return s == LOAD_OK || (s == LOAD_LOADING && data_task_count() > 0);
 }
 
+// --- Day plan (Vandaag) --------------------------------------------------------
+//
+// The watch follows the clock by itself, also on a list saved earlier: it knows
+// when each task starts and how long it takes.
+
+// Whether the task is planned for this moment. Without a length (Todoist only has
+// those on its paid plans) nobody knows when it is over: it then counts until the
+// next task starts, and for an hour at most.
+#define NOW_WITHOUT_LENGTH SECONDS_PER_HOUR
+static bool is_now(int i) {
+  if (s_mode != TASK_LIST_TODAY) return false;
+  TaskTime t = data_task_time(i);
+  uint32_t now = time(NULL);
+  if (!t.start || t.minutes == MINUTES_WHOLE_DAY || now < t.start) return false;
+  if (t.minutes > 0) return now < t.start + t.minutes * SECONDS_PER_MINUTE;
+  if (now >= t.start + NOW_WITHOUT_LENGTH) return false;
+  for (int j = 0; j < data_task_count(); j++) {
+    TaskTime other = data_task_time(j);
+    if (other.minutes != MINUTES_WHOLE_DAY && other.start > t.start && other.start <= now) return false;
+  }
+  return true;
+}
+
+// The bottom line of a task row. In Vandaag a task of today goes without its
+// date: "14:00-14:30", "14:00", or nothing when it is for the whole day.
+static const char *due_label(int i, char *buf, size_t size) {
+  Task *t = data_task(i);
+  TaskTime when = data_task_time(i);
+  if (s_mode != TASK_LIST_TODAY || !when.start) return t->due;
+  time_t now = time(NULL), start = when.start;
+  struct tm today = *localtime(&now);
+  struct tm from = *localtime(&start);
+  if (from.tm_yday != today.tm_yday || from.tm_year != today.tm_year) return t->due;
+  buf[0] = '\0';
+  if (when.minutes == MINUTES_WHOLE_DAY) return buf;
+  size_t len = strftime(buf, size, "%H:%M", &from);
+  if (when.minutes > 0) {
+    time_t end = start + when.minutes * SECONDS_PER_MINUTE;
+    strftime(buf + len, size - len, "-%H:%M", localtime(&end));
+  }
+  return buf;
+}
+
+// The task to open Vandaag at: the current one -- of several the one that started
+// last -- or else the first to come. -1 when there is neither.
+static int plan_index(void) {
+  uint32_t now = time(NULL);
+  int current = -1, next = -1;
+  for (int i = 0; i < data_task_count(); i++) {
+    TaskTime t = data_task_time(i);
+    if (is_now(i)) {
+      if (current < 0 || t.start > data_task_time(current).start) current = i;
+    } else if (t.minutes != MINUTES_WHOLE_DAY && t.start > now) {
+      if (next < 0 || t.start < data_task_time(next).start) next = i;
+    }
+  }
+  return current >= 0 ? current : next;
+}
+
 // --- Selection ---------------------------------------------------------------
 //
 // The menu knows its selection as a row number, so it ends up on another task
@@ -122,6 +181,9 @@ static char s_keep_id[TASK_ID_LEN];     // a task, or a section when s_keep_head
 static bool s_keep_header = false;
 static int  s_keep_row = 0;
 static bool s_syncing = false;          // the selection is being moved by us
+// Still to open at the current task. Done on the saved list first and once more
+// when the real one is in, unless the user has touched anything by then.
+static bool s_jump = false;
 
 static void remember_row(int row) {
   s_keep_row = row;
@@ -135,6 +197,7 @@ static void remember_row(int row) {
 }
 
 static void remember_selection(void) {
+  s_jump = false;
   if (s_menu) remember_row(menu_layer_get_selected_index(s_menu).row);
 }
 
@@ -162,6 +225,21 @@ static int row_top(int row) {
 
 static int16_t get_cell_height(MenuLayer *ml, MenuIndex *ci, void *ctx);
 
+// Selects the current task when the list has just been opened; false if there is
+// nothing (left) to jump to.
+static bool jump_to_now(void) {
+  if (!s_jump || !list_ready() || config_list_arriving() || data_task_count() == 0) return false;
+  if (touch_nav_dragging()) { s_jump = false; return false; }
+  int i = plan_index();
+  if (config_list_fresh()) s_jump = false;
+  if (i < 0) return false;
+  int row = i + add_rows();   // no sections here, so no other rows in between
+  menu_layer_set_selected_index(s_menu, MenuIndex(0, (uint16_t)row), MenuRowAlignCenter, false);
+  layer_mark_dirty(menu_layer_get_layer(s_menu));
+  remember_row(row);
+  return true;
+}
+
 static void sync_list(void) {
   if (!s_menu) return;
 #if !defined(PBL_ROUND)
@@ -172,6 +250,7 @@ static void sync_list(void) {
   int old_row = menu_layer_get_selected_index(s_menu).row;
   s_syncing = true;
   menu_layer_reload_data(s_menu);
+  if (jump_to_now()) { s_syncing = false; return; }
   if (s_keep_id[0] && list_ready() && data_task_count() > 0) {
     int row = kept_row();
     if (row < 0 && !config_list_arriving()) {
@@ -301,6 +380,7 @@ static void close_menu_did_close(ActionMenu *menu, const ActionMenuItem *perform
 }
 
 static void open_task_menu(Task *t) {
+  s_jump = false;
   // The menu takes this window off the screen, which completes what is ticked.
   // Not this task: opening its menu means there is more to do with it.
   if (ticks_has(t->id)) { ticks_toggle(t->id, complete_ticked); }
@@ -442,7 +522,8 @@ static int draw_sub_count(GContext *ctx, GRect b, Task *t, bool hl) {
   return total + SUB_GAP;
 }
 
-static void draw_task_row(GContext *ctx, const Layer *cell, Task *t) {
+static void draw_task_row(GContext *ctx, const Layer *cell, int index) {
+  Task *t = data_task(index);
   GRect b = theme_row_bounds(cell);
   bool hl = menu_cell_layer_is_highlighted(cell);
   RowMetrics m = row_metrics();
@@ -452,7 +533,10 @@ static void draw_task_row(GContext *ctx, const Layer *cell, Task *t) {
   // Title: full width on one line. When the row has a bottom line (a due date, a
   // subtask counter, or both) the title sits near the top; otherwise it is
   // vertically centred so the row has no gap.
-  bool has_due = t->due[0];
+  char due_buf[16];
+  const char *due = due_label(index, due_buf, sizeof(due_buf));
+  bool has_due = due[0];
+  bool now = is_now(index);
   bool has_sub = t->sub_count > 0;
   int ty = (has_due || has_sub) ? m.text_y : (b.size.h - m.text_h) / 2;
   graphics_context_set_text_color(ctx, theme_row_fg(hl));
@@ -472,10 +556,16 @@ static void draw_task_row(GContext *ctx, const Layer *cell, Task *t) {
   // (either may be absent). Shown selected or not.
   int sub_w = draw_sub_count(ctx, b, t, hl);
   if (has_due) {
-    graphics_context_set_text_color(ctx, theme_row_dim(hl));
-    graphics_draw_text(ctx, t->due, fonts_get_system_font(FONT_KEY_GOTHIC_14),
+    graphics_context_set_text_color(ctx, now ? theme_row_accent(hl) : theme_row_dim(hl));
+    graphics_draw_text(ctx, due, fonts_get_system_font(now ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_14),
                        GRect(b.origin.x + 34, b.size.h - DUE_LINE_H - 1, b.size.w - 38 - sub_w, DUE_LINE_H),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
+  }
+
+  // The current task: a bar down the left side, next to its time in bold.
+  if (now) {
+    graphics_context_set_fill_color(ctx, theme_row_accent(hl));
+    graphics_fill_rect(ctx, GRect(b.origin.x + 2, 4, 4, b.size.h - 8), 0, GCornerNone);
   }
 
   // Empty checkbox, drawn last so it stays visible on the scrolling row.
@@ -549,8 +639,8 @@ static void draw_row(GContext *ctx, const Layer *cell, MenuIndex *ci, void *c) {
   if (data_task_count() == 0) { draw_status_row(ctx, cell); return; }
   int sec = header_section_of_row(ci->row);
   if (sec) { draw_section_row(ctx, cell, sec); return; }
-  Task *t = task_of_row(ci->row);
-  if (t) draw_task_row(ctx, cell, t);
+  int i = task_index_of_row(ci->row);
+  if (data_task(i)) draw_task_row(ctx, cell, i);
 }
 
 static void select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
@@ -661,6 +751,7 @@ static void selection_changed(MenuLayer *ml, MenuIndex now, MenuIndex old, void 
   s_marq_offset = 0;
   s_marq_pause = MARQ_PAUSE;
   if (s_syncing) { return; }
+  s_jump = false;
   remember_row(now.row);
   ticks_restart();
 }
@@ -795,6 +886,12 @@ static void window_load(Window *window) {
 #else
   window_set_touch_bridge_disabled(window, true);
 #endif
+
+  // Paint the Vandaag list instantly from cache (other lists still fetch cold);
+  // the background fetch overwrites it when it lands. Only now, so that the list
+  // comes after the window in memory: making way for a longer one then leaves a
+  // single piece free, which a Pebble 2 Duo needs for a full list.
+  if (cache_load_tasks(s_project_id)) data_set_load_state(LOAD_OK);
 }
 
 static void window_unload(Window *window) {
@@ -834,15 +931,10 @@ void task_list_push(const char *list_id, const char *title, TaskListMode mode) {
   s_keep_id[0] = '\0';
   s_keep_row = 0;
   s_row_count = 0;
+  s_jump = mode == TASK_LIST_TODAY && config_jump_now();
 
-  // Paint the Vandaag list instantly from cache (other lists still fetch cold);
-  // the background fetch overwrites it when it lands.
-  if (cache_load_tasks(s_project_id)) {
-    data_set_load_state(LOAD_OK);
-  } else {
-    data_clear_tasks();
-    data_set_load_state(LOAD_LOADING);
-  }
+  data_clear_tasks();
+  data_set_load_state(LOAD_LOADING);
   config_request_tasks(s_project_id);
 
   s_window = window_create();
@@ -863,6 +955,12 @@ void task_list_reload(void) {
 }
 
 bool task_list_is_shown(void) { return s_shown; }
+
+void task_list_minute(void) {
+  if (s_shown && s_menu && s_mode == TASK_LIST_TODAY) {
+    layer_mark_dirty(menu_layer_get_layer(s_menu));
+  }
+}
 
 void task_list_destroy(void) {
   if (s_window) {

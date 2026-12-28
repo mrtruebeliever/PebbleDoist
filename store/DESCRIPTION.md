@@ -16,8 +16,9 @@ voice: dictate it, and natural-language dates like "friday" land as a real due
 date.
 
 FEATURES
-• Today — everything due today or overdue, each row prefixed with the list it
-  belongs to and its due date underneath.
+• Today as a day plan — overdue tasks first, then today's in the order they
+  start, with start and end time. The task planned for now is marked, and Today
+  can open right there. Each row names the list it belongs to.
 • Sections — a list's tasks are grouped under their Todoist section headers,
   in the same order as in Todoist. Fold the ones you don't need with a press or
   a tap, and they stay folded. Handy for a shopping list sorted by aisle.

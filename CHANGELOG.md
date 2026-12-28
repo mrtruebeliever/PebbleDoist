@@ -4,6 +4,23 @@ All notable changes to PebbleDoist are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.11.0] - 2026-12-28
+
+### Added
+- **Today as a day plan.** What is overdue comes first, then today's tasks with a time in the
+  order they start, then the ones without a time. Tasks of today show their start and end time
+  (`14:00-14:30`) instead of the date; the end comes from the duration in Todoist
+  ([#5](https://github.com/mrtruebeliever/PebbleDoist/issues/5)).
+- The task planned for this moment is marked with a bar and a bold time, and the mark follows
+  the clock while the list is open. A task without a duration (Todoist has those on its paid
+  plans only) counts until the next one starts, for an hour at most.
+- Setting **Open Today at the current task** (off by default): Today opens at the task planned
+  now, or else at the next one.
+
+### Changed
+- When more tasks are due than the watch can show (64), the longest overdue are left out rather
+  than tasks of today.
+
 ## [1.10.1] - 2026-12-27
 
 ### Changed
