@@ -4,6 +4,25 @@ All notable changes to PebbleDoist are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.12.0] - 2027-01-02
+
+### Added
+- **Open the subtasks of a task.** A task with subtasks ends in an arrow, and Select or a tap
+  opens them as a list of their own instead of completing the task. This works at any depth;
+  BACK, or a swipe to the right, goes up one level
+  ([#9](https://github.com/mrtruebeliever/PebbleDoist/issues/9)).
+- **+ New task** in such a list adds a subtask there.
+- Subtasks in the detail view show how many subtasks they have themselves, and open them.
+
+### Changed
+- Completing a task that has subtasks goes through its menu (long press), and asks to confirm,
+  because Todoist completes the subtasks along with it.
+
+### Fixed
+- Today and label lists also count the subtasks that are not in that list themselves, so a
+  task with subtasks is recognised there too.
+- Projects with more than 200 tasks are read completely, so subtask counts are right.
+
 ## [1.11.0] - 2026-12-28
 
 ### Added

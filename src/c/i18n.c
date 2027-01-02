@@ -32,6 +32,7 @@ static const char *S[LANG_COUNT][STR_COUNT] = {
     [STR_NO_LABELS]     = "No labels",
     [STR_SUBTASKS]      = "Subtasks",
     [STR_ADD_SUBTASK]   = "Add subtask",
+    [STR_WITH_SUBTASKS] = "Yes, with subtasks",
   },
   [LANG_NL] = {
     [STR_TODAY]         = "Vandaag",
@@ -61,6 +62,7 @@ static const char *S[LANG_COUNT][STR_COUNT] = {
     [STR_NO_LABELS]     = "Geen labels",
     [STR_SUBTASKS]      = "Subtaken",
     [STR_ADD_SUBTASK]   = "Subtaak toevoegen",
+    [STR_WITH_SUBTASKS] = "Ja, met subtaken",
   },
   [LANG_FR] = {
     [STR_TODAY]         = "Aujourd'hui",
@@ -90,6 +92,7 @@ static const char *S[LANG_COUNT][STR_COUNT] = {
     [STR_NO_LABELS]     = "Aucune étiquette",
     [STR_SUBTASKS]      = "Sous-tâches",
     [STR_ADD_SUBTASK]   = "Ajouter une sous-tâche",
+    [STR_WITH_SUBTASKS] = "Oui, avec sous-tâches",
   },
   [LANG_DE] = {
     [STR_TODAY]         = "Heute",
@@ -119,6 +122,7 @@ static const char *S[LANG_COUNT][STR_COUNT] = {
     [STR_NO_LABELS]     = "Keine Labels",
     [STR_SUBTASKS]      = "Teilaufgaben",
     [STR_ADD_SUBTASK]   = "Teilaufgabe hinzufügen",
+    [STR_WITH_SUBTASKS] = "Ja, mit Teilaufgaben",
   },
   [LANG_ES] = {
     [STR_TODAY]         = "Hoy",
@@ -148,6 +152,7 @@ static const char *S[LANG_COUNT][STR_COUNT] = {
     [STR_NO_LABELS]     = "Sin etiquetas",
     [STR_SUBTASKS]      = "Subtareas",
     [STR_ADD_SUBTASK]   = "Añadir subtarea",
+    [STR_WITH_SUBTASKS] = "Sí, con subtareas",
   },
 };
 

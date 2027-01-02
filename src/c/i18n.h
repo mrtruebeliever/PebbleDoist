@@ -44,6 +44,7 @@ typedef enum {
   STR_NO_LABELS,      // "No labels"
   STR_SUBTASKS,       // "Subtasks" (detail-view section header)
   STR_ADD_SUBTASK,    // "Add subtask"
+  STR_WITH_SUBTASKS,  // "Yes, with subtasks" (confirms completing a task that has any)
   STR_COUNT,
 } StrId;
 

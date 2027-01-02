@@ -159,6 +159,15 @@ static void apply_project(DictionaryIterator *iter) {
   p->task_count = (t = dict_find(iter, MESSAGE_KEY_PROJ_TASKCOUNT)) ? tuple_int(t) : 0;
 }
 
+// The number of open subtasks; the phone leaves it out when there are none.
+static uint8_t sub_count_of(DictionaryIterator *iter) {
+  Tuple *t = dict_find(iter, MESSAGE_KEY_TASK_SUBCOUNT);
+  if (!t) return 0;
+  // A count from 128 up arrives in one byte as well, and may be marked as signed.
+  int n = t->length == 1 ? t->value->uint8 : tuple_int(t);
+  return n < 0 ? 0 : n > 255 ? 255 : (uint8_t)n;
+}
+
 // Copies one task's fields out of a per-task AppMessage.
 static void apply_task(DictionaryIterator *iter) {
   Tuple *t_idx = dict_find(iter, MESSAGE_KEY_TASK_INDEX);
@@ -182,10 +191,7 @@ static void apply_task(DictionaryIterator *iter) {
     tk->due[TASK_DUE_LEN - 1] = '\0';
   }
   tk->done = (t = dict_find(iter, MESSAGE_KEY_TASK_DONE)) ? (tuple_int(t) != 0) : false;
-  int subs = (t = dict_find(iter, MESSAGE_KEY_TASK_SUBCOUNT)) ? tuple_int(t) : 0;
-  if (subs < 0) subs = 0;
-  if (subs > 255) subs = 255;
-  tk->sub_count = (uint8_t)subs;
+  tk->sub_count = sub_count_of(iter);
   data_set_incoming_section(idx, (t = dict_find(iter, MESSAGE_KEY_TASK_SECTION)) ? tuple_int(t) : 0);
   if ((t = dict_find(iter, MESSAGE_KEY_TASK_START))) {
     TaskTime time = { .start = tuple_int(t), .minutes = MINUTES_WHOLE_DAY };
@@ -212,6 +218,7 @@ static void apply_subtask(DictionaryIterator *iter) {
     strncpy(s->title, t->value->cstring, SUB_TITLE_LEN - 1);
     s->title[SUB_TITLE_LEN - 1] = '\0';
   }
+  s->sub_count = sub_count_of(iter);
 }
 
 // Copies one label's name out of a per-label AppMessage.
@@ -322,7 +329,7 @@ void config_inbox_received(DictionaryIterator *iter, void *context) {
   }
   // Label list head — reset; items follow. Labels are a transient view (not cached).
   if ((t = dict_find(iter, MESSAGE_KEY_LABEL_COUNT))) {
-    data_clear_labels();
+    data_labels_begin(tuple_int(t));
   }
   // Subtask head, sent with the task-detail reply; the subtasks follow. Never
   // cached (the detail view always fetches fresh).

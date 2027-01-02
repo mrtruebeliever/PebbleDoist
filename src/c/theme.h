@@ -39,6 +39,15 @@ static inline GColor theme_accent_text(void) {
 // round lists keep the selection centred.
 #define THEME_FOCUSED_ROW_INSET PBL_IF_ROUND_ELSE(6, 0)
 
+// An arrow to the right with its point at `tip`: there is another list behind this.
+static inline void theme_draw_arrow(GContext *ctx, GPoint tip, GColor color) {
+  graphics_context_set_stroke_color(ctx, color);
+  for (int x = 0; x < 2; x++) {   // two pixels thick
+    graphics_draw_line(ctx, GPoint(tip.x - x - 5, tip.y - 5), GPoint(tip.x - x, tip.y));
+    graphics_draw_line(ctx, GPoint(tip.x - x, tip.y), GPoint(tip.x - x - 5, tip.y + 5));
+  }
+}
+
 // The part of a list row its content is drawn in. The lists span the full
 // width, so on a round screen the highlight runs out to the bezel; the content
 // is inset to the circle's width at the row's current height on screen, so the

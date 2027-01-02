@@ -36,6 +36,9 @@
 // Sentinel project id for the virtual "Vandaag" list (today | overdue).
 #define TODAY_PROJECT_ID "today"
 
+// Followed by a task's id: the list of its subtasks (mirrors levels.js).
+#define SUBTASKS_PREFIX "sub:"
+
 // One Todoist project shown on the watch (from the user's selection).
 typedef struct {
   char id[PROJ_ID_LEN];
@@ -44,8 +47,8 @@ typedef struct {
 } Project;
 
 // One open task of the currently-viewed list. Todoist subtasks are tasks with a
-// parent, and the phone keeps them out of this list; a parent only carries the
-// number of open subtasks it has, shown as a counter on its row.
+// parent, and have a list of their own; a parent only carries the number of open
+// subtasks it has, shown as a counter on its row.
 typedef struct {
   char    id[TASK_ID_LEN];
   char    title[TASK_TITLE_LEN];
@@ -63,8 +66,9 @@ typedef struct {
 
 // One open subtask of the task whose detail view is open.
 typedef struct {
-  char id[TASK_ID_LEN];
-  char title[SUB_TITLE_LEN];
+  char    id[TASK_ID_LEN];
+  char    title[SUB_TITLE_LEN];
+  uint8_t sub_count;           // open subtasks of its own
 } Subtask;
 
 // One Todoist label shown in the label-filter list.
@@ -134,8 +138,9 @@ int         data_task_section(int i);
 
 // --- Labels (label-filter list) ----------------------------------------------
 int    data_label_count(void);
-void   data_set_label_count(int n);       // clamps to MAX_LABELS
-void   data_clear_labels(void);
+void   data_labels_begin(int total);      // empty, with room for this many
+void   data_set_label_count(int n);       // clamps to that room
+void   data_clear_labels(void);           // and gives the memory back
 Label *data_label(int i);                 // by index, NULL if out of range
 
 // --- On-demand task detail ---------------------------------------------------

@@ -32,8 +32,12 @@ static int       s_marq_pause  = 0;
 #define MARQ_STEP    3
 #define MARQ_PAUSE   14
 
-// Number of non-task rows above the task rows ("new task" row for real projects).
-static int add_rows(void) { return s_mode == TASK_LIST_PROJECT ? 1 : 0; }
+// Number of non-task rows above the task rows (the "new task" row, where there is
+// one place for a new task to go).
+static int add_rows(void) {
+  return s_mode == TASK_LIST_PROJECT || s_mode == TASK_LIST_SUBTASKS ? 1 : 0;
+}
+static bool is_add_row(int row) { return row < add_rows(); }
 
 // --- Section headers -----------------------------------------------------------
 //
@@ -224,6 +228,7 @@ static int row_top(int row) {
 }
 
 static int16_t get_cell_height(MenuLayer *ml, MenuIndex *ci, void *ctx);
+static void marquee_start(void);
 
 // Selects the current task when the list has just been opened; false if there is
 // nothing (left) to jump to.
@@ -308,14 +313,15 @@ static void select_next_staying(bool (*leaves)(const char *id)) {
 }
 
 // Completes every ticked task and drops them from the list together. A task that
-// has left the list in the meantime is somebody else's business.
+// has left the list in the meantime is somebody else's business, and one that turns
+// out to have subtasks stays: completing it would complete those too.
 static void complete_ticked(void) {
   if (!ticks_any()) return;
   select_next_staying(ticks_has);
   bool any = false;
   for (int i = 0; i < data_task_count(); ) {
     const char *id = data_task(i)->id;
-    if (!ticks_has(id)) { i++; continue; }
+    if (!ticks_has(id) || data_task(i)->sub_count) { i++; continue; }
     config_close_task(id);
     data_remove_task_by_id(id);   // optimistic: no waiting for the phone
     any = true;
@@ -390,8 +396,15 @@ static void open_task_menu(Task *t) {
 
   // Complete first (the most common action, so it's the default-highlighted item);
   // Delete opens a one-item confirm level so it can't fire on an accidental scroll.
+  // So does Complete for a task with subtasks, as Todoist completes those with it.
   ActionMenuLevel *root = action_menu_level_create(4);
-  action_menu_level_add_action(root, i18n(STR_COMPLETE), close_performed, NULL);
+  if (t->sub_count) {
+    ActionMenuLevel *all = action_menu_level_create(1);
+    action_menu_level_add_action(all, i18n(STR_WITH_SUBTASKS), close_performed, NULL);
+    action_menu_level_add_child(root, all, i18n(STR_COMPLETE));
+  } else {
+    action_menu_level_add_action(root, i18n(STR_COMPLETE), close_performed, NULL);
+  }
   action_menu_level_add_action(root, i18n(STR_DETAILS), detail_performed, NULL);
   action_menu_level_add_action(root, i18n(STR_ADD_SUBTASK), add_sub_performed, NULL);
   ActionMenuLevel *confirm = action_menu_level_create(1);
@@ -414,11 +427,142 @@ static void open_task_menu(Task *t) {
 
 static void add_result(DictationResult result, const char *transcript) {
   if (result == DICTATION_RESULT_SUCCESS && transcript && transcript[0]) {
-    config_add_task(s_project_id, transcript);
+    if (s_mode == TASK_LIST_SUBTASKS) {
+      config_add_subtask(s_project_id + strlen(SUBTASKS_PREFIX), transcript);
+    } else {
+      config_add_task(s_project_id, transcript);
+    }
     data_set_load_state(LOAD_LOADING);
     data_clear_tasks();
     task_list_reload();
   }
+}
+
+// --- Subtasks ----------------------------------------------------------------
+//
+// The subtasks of a task are a list like the others, in this same window, at any
+// depth. What is above it is remembered here, and BACK returns to it.
+typedef struct Level {
+  struct Level *up;
+  char         list_id[LIST_ID_LEN];
+  char         title[PROJ_NAME_LEN];
+  TaskListMode mode;
+  char         keep_id[TASK_ID_LEN];   // the task whose subtasks were opened
+  int          keep_row;
+} Level;
+static Level *s_up = NULL;
+
+static void free_levels(void) {
+  while (s_up) {
+    Level *l = s_up;
+    s_up = l->up;
+    free(l);
+  }
+}
+
+// Cuts off at a whole character.
+static void copy_title(char *out, const char *in, size_t size) {
+  size_t len = strlen(in);
+  if (len >= size) {
+    len = size - 1;
+    while (len > 0 && ((uint8_t)in[len] & 0xC0) == 0x80) len--;
+  }
+  memcpy(out, in, len);
+  out[len] = '\0';
+}
+
+// What comes after "Project · ". Not with strstr(): that alone is 750 bytes of
+// code, and the 2 Duo has none to spare.
+static const char *after_project(const char *title) {
+  static const char SEP[] = " · ";
+  for (const char *p = title; *p; p++) {
+    if (strncmp(p, SEP, sizeof(SEP) - 1) == 0) return p + sizeof(SEP) - 1;
+  }
+  return title;
+}
+
+// Asks for the list the window is on now, and starts it empty.
+static void load_level(void) {
+  s_jump = false;
+  s_row_count = 0;
+  data_clear_tasks();
+  data_set_load_state(LOAD_LOADING);
+  config_request_tasks(s_project_id);
+  if (!s_menu) return;
+  s_syncing = true;
+  menu_layer_set_selected_index(s_menu, MenuIndex(0, 0), MenuRowAlignTop, false);
+  s_syncing = false;
+  header_bar_set_active(s_header, s_title, HEADER_COUNT_TASKS);
+  task_list_reload();
+  marquee_start();
+}
+
+// Goes one level down without loading it; false when there is no memory for it.
+static bool enter_level(const char *id, const char *title) {
+  Level *l = malloc(sizeof(Level));
+  if (!l) return false;
+  strcpy(l->list_id, s_project_id);
+  strcpy(l->title, s_title);
+  l->mode = s_mode;
+  strncpy(l->keep_id, id, sizeof(l->keep_id) - 1);
+  l->keep_id[sizeof(l->keep_id) - 1] = '\0';
+  l->keep_row = s_keep_row;
+  l->up = s_up;
+  s_up = l;
+
+  // In Vandaag and a label list the title starts with the name of the project.
+  if (s_mode == TASK_LIST_TODAY || s_mode == TASK_LIST_LABEL) {
+    title = after_project(title);
+  }
+  copy_title(s_title, title, sizeof(s_title));
+  snprintf(s_project_id, sizeof(s_project_id), SUBTASKS_PREFIX "%s", l->keep_id);
+  s_mode = TASK_LIST_SUBTASKS;
+  s_keep_id[0] = '\0';
+  s_keep_row = 0;
+  return true;
+}
+
+static void open_subtasks(const char *task_id, const char *task_title) {
+  // Completing what is ticked moves the list these point into.
+  char id[TASK_ID_LEN], title[TASK_TITLE_LEN];
+  copy_title(id, task_id, sizeof(id));
+  copy_title(title, task_title, sizeof(title));
+  complete_ticked();
+  if (enter_level(id, title)) load_level();
+}
+
+void task_list_open_nested(const char *parent_id, const char *parent_title,
+                           const char *child_id, const char *child_title) {
+  // Without the memory for both there is still the way through the list itself.
+  if (!enter_level(parent_id, parent_title)) return;
+  enter_level(child_id, child_title);
+  load_level();
+}
+
+static void go_back(void) {
+  if (!s_up) {
+    window_stack_pop(true);
+    return;
+  }
+  complete_ticked();
+  Level *l = s_up;
+  s_up = l->up;
+  strcpy(s_project_id, l->list_id);
+  strcpy(s_title, l->title);
+  s_mode = l->mode;
+  strcpy(s_keep_id, l->keep_id);   // sync_list() selects it again when it comes in
+  s_keep_header = false;
+  s_keep_row = l->keep_row;
+  free(l);
+  load_level();
+}
+
+static void back_click(ClickRecognizerRef recognizer, void *context) { go_back(); }
+
+static ClickConfigProvider s_menu_clicks;
+static void click_config(void *context) {
+  s_menu_clicks(context);
+  window_single_click_subscribe(BUTTON_ID_BACK, back_click);
 }
 
 // --- MenuLayer callbacks -----------------------------------------------------
@@ -438,7 +582,7 @@ static uint16_t get_num_rows(MenuLayer *ml, uint16_t section, void *ctx) {
 // two lines when its (unselected) title is too long for one line.
 static int16_t get_cell_height(MenuLayer *ml, MenuIndex *ci, void *ctx) {
   if (!list_ready()) return 44;
-  if (s_mode == TASK_LIST_PROJECT && ci->row == 0) return 44;
+  if (is_add_row(ci->row)) return 44;
   if (data_task_count() == 0) return 44;
   if (header_section_of_row(ci->row)) return SECTION_ROW_H;
   // Fixed height per text size, so a row doesn't change when a due date is
@@ -522,6 +666,9 @@ static int draw_sub_count(GContext *ctx, GRect b, Task *t, bool hl) {
   return total + SUB_GAP;
 }
 
+// A task with subtasks opens rather than completes, so it ends in an arrow.
+#define ARROW_W 14
+
 static void draw_task_row(GContext *ctx, const Layer *cell, int index) {
   Task *t = data_task(index);
   GRect b = theme_row_bounds(cell);
@@ -538,6 +685,7 @@ static void draw_task_row(GContext *ctx, const Layer *cell, int index) {
   bool has_due = due[0];
   bool now = is_now(index);
   bool has_sub = t->sub_count > 0;
+  int arrow_w = has_sub ? ARROW_W : 0;
   int ty = (has_due || has_sub) ? m.text_y : (b.size.h - m.text_h) / 2;
   graphics_context_set_text_color(ctx, theme_row_fg(hl));
   if (hl) {
@@ -547,14 +695,19 @@ static void draw_task_row(GContext *ctx, const Layer *cell, int index) {
     // Re-paint the checkbox column so scrolled text never runs under it.
     graphics_context_set_fill_color(ctx, theme_highlight_bg());
     graphics_fill_rect(ctx, GRect(0, 0, b.origin.x + 34, b.size.h), 0, GCornerNone);
+    if (has_sub) {
+      int x = b.origin.x + b.size.w - ARROW_W;
+      graphics_fill_rect(ctx, GRect(x, 0, layer_get_bounds(cell).size.w - x, b.size.h), 0, GCornerNone);
+    }
   } else {
-    graphics_draw_text(ctx, t->title, m.font, GRect(b.origin.x + 34, ty, b.size.w - 40, m.text_h),
+    graphics_draw_text(ctx, t->title, m.font, GRect(b.origin.x + 34, ty, b.size.w - 40 - arrow_w, m.text_h),
                        GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft, NULL);
   }
 
   // Bottom line: the due date on the left, the open-subtask counter on the right
   // (either may be absent). Shown selected or not.
-  int sub_w = draw_sub_count(ctx, b, t, hl);
+  int sub_w = arrow_w + draw_sub_count(ctx, GRect(b.origin.x, b.origin.y, b.size.w - arrow_w, b.size.h), t, hl);
+  if (has_sub) { theme_draw_arrow(ctx, GPoint(b.origin.x + b.size.w - 5, b.size.h / 2), theme_row_fg(hl)); }
   if (has_due) {
     graphics_context_set_text_color(ctx, now ? theme_row_accent(hl) : theme_row_dim(hl));
     graphics_draw_text(ctx, due, fonts_get_system_font(now ? FONT_KEY_GOTHIC_14_BOLD : FONT_KEY_GOTHIC_14),
@@ -635,7 +788,7 @@ static void draw_status_row(GContext *ctx, const Layer *cell) {
 
 static void draw_row(GContext *ctx, const Layer *cell, MenuIndex *ci, void *c) {
   if (!list_ready()) { draw_status_row(ctx, cell); return; }
-  if (s_mode == TASK_LIST_PROJECT && ci->row == 0) { draw_add_row(ctx, cell); return; }
+  if (is_add_row(ci->row)) { draw_add_row(ctx, cell); return; }
   if (data_task_count() == 0) { draw_status_row(ctx, cell); return; }
   int sec = header_section_of_row(ci->row);
   if (sec) { draw_section_row(ctx, cell, sec); return; }
@@ -660,7 +813,7 @@ static void select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
     }
     return;
   }
-  if (s_mode == TASK_LIST_PROJECT && ci->row == 0) {
+  if (is_add_row(ci->row)) {
     dictation_flow_start(add_result);
     return;
   }
@@ -675,7 +828,9 @@ static void select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
   }
   Task *t = task_of_row(ci->row);
   if (!t || !t->id[0]) return;
-  if (config_quick_complete()) {            // Select ticks it off, or undoes that
+  if (t->sub_count) {                       // never ticked off by a slip of the finger
+    open_subtasks(t->id, t->title);
+  } else if (config_quick_complete()) {     // Select ticks it off, or undoes that
     ticks_toggle(t->id, complete_ticked);
     layer_mark_dirty(menu_layer_get_layer(s_menu));
   } else {
@@ -684,12 +839,11 @@ static void select_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
 }
 
 // Long-press always opens the menu (Complete / Details / Delete), so those actions
-// stay reachable whether or not quick-complete is on.
+// stay reachable whether or not quick-complete is on, and for a task with subtasks.
 static void select_long_click(MenuLayer *ml, MenuIndex *ci, void *ctx) {
   if (!list_ready()) return;
   remember_selection();
-  if (s_mode == TASK_LIST_PROJECT && ci->row == 0) return;
-  if (data_task_count() == 0) return;
+  if (is_add_row(ci->row) || data_task_count() == 0) return;
   Task *t = task_of_row(ci->row);
   if (t && t->id[0]) open_task_menu(t);
 }
@@ -710,7 +864,7 @@ static void marquee_tick(void *ctx) {
       if (t && t->id[0]) {
         RowMetrics m = row_metrics();
         GRect fr = layer_get_frame(menu_layer_get_layer(s_menu));
-        int avail = fr.size.w - 2 * THEME_FOCUSED_ROW_INSET - 40;
+        int avail = fr.size.w - 2 * THEME_FOCUSED_ROW_INSET - 40 - (t->sub_count ? ARROW_W : 0);
         GSize ts = graphics_text_layout_get_content_size(
             t->title, m.font,
             GRect(0, 0, 4000, m.text_h), GTextOverflowModeFill, GTextAlignmentLeft);
@@ -823,7 +977,7 @@ void task_list_handle_touch(const TouchEvent *event) {
       break;
     }
     case TOUCH_NAV_BACK:
-      window_stack_pop(true);
+      go_back();
       break;
     default:
       break;
@@ -869,6 +1023,10 @@ static void window_load(Window *window) {
   });
   apply_colors();
   menu_layer_set_click_config_onto_window(s_menu, window);
+  // BACK goes up a level first; the other buttons stay the menu's.
+  s_menu_clicks = window_get_click_config_provider(window);
+  window_set_click_config_provider_with_context(window, click_config,
+                                                window_get_click_config_context(window));
   layer_add_child(root, menu_layer_get_layer(s_menu));
 
   // Thin accent line just under the header bar (over the white list), while refreshing.
@@ -905,6 +1063,7 @@ static void window_unload(Window *window) {
   window_destroy(s_window);
   s_window = NULL;
   s_shown = false;
+  free_levels();
 }
 
 static void window_appear(Window *window) {
@@ -928,6 +1087,7 @@ void task_list_push(const char *list_id, const char *title, TaskListMode mode) {
   strncpy(s_title, title ? title : "", sizeof(s_title) - 1);
   s_title[sizeof(s_title) - 1] = '\0';
   s_mode = mode;
+  free_levels();
   s_keep_id[0] = '\0';
   s_keep_row = 0;
   s_row_count = 0;

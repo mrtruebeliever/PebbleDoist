@@ -48,29 +48,33 @@ stays on the phone and is never sent to the watch.
   carrying it, across all your lists.
 - **Details** — select a task → **Details** to read its full title, deadline, **description**
   and **labels** (shown as coloured badges).
-- **Subtasks** — a task's open subtasks are listed in its detail view, each with a checkbox.
+- **Subtasks** — a task with subtasks shows how many are open, and an arrow. **Select** or a
+  tap opens them as a list of their own, at any depth; **BACK** goes up one level, to the task
+  you came from, and **+ New task** there adds a subtask. Such a task is only completed
+  through its menu (long press → **Complete** → **Yes, with subtasks**), as Todoist completes
+  the subtasks along with it.
+- **Subtasks in the detail view** — they are listed there too, each with a checkbox.
   Tap one to tick it off, or walk the rows with **Up/Down** (they page through the text
   first, then step row by row) and press **Select** — you can tick
   several, and undo each, before they are completed together as in Quick-complete. **Add subtask** — in the task menu or behind a long
-  press of Select in the detail view — dictates a new one straight into that task. A task row in a list
-  shows how many open subtasks it has; the subtasks themselves stay out of the list, so a
-  project shows its top-level tasks only. Today and label lists still show a subtask in its
+  press of Select in the detail view — dictates a new one straight into that task. A project
+  shows its top-level tasks only. Today and label lists still show a subtask in its
   own right.
 - **Add by voice** — pick **+ New task**, dictate, and the phone posts it to Todoist.
   Natural-language dates are parsed (e.g. "…friday" sets a due date). Opened via Quick
   Launch → "Dictate right away", you dictate first and pick the target list afterward.
 - **Touch** (Pebble Time 2, firmware 4.33.2 or newer) — tap a row to open it or tick it off,
-  drag a list to scroll it, swipe left-to-right to go back (from the overview that leaves the
-  app, as BACK does), and tap a subtask in the detail view to tick it off. One tap is enough
+  drag a list to scroll it, swipe left-to-right to go back (one level up among subtasks; from
+  the overview it leaves the app, as BACK does), and tap a subtask in the detail view to tick it off. One tap is enough
   everywhere in the app. The buttons keep working exactly as before; after a touch-scroll the
   selection sits on the row in the middle of the screen, so the next button press carries on
   from what you are looking at. Menus the watch itself draws — a task's **Complete / Details /
   Add subtask / Delete**, for one — take two taps: the first highlights an entry, the second
   confirms it. A long press of **Select** opens those menus from anywhere.
-- **Complete / delete** — select a task to open its menu: **Complete** closes it in Todoist
-  (instantly, no waiting), or **Delete** (with a confirmation) removes it.
+- **Complete / delete** — select a task to open its menu (for one with subtasks: a long
+  press): **Complete** closes it in Todoist (instantly, no waiting), or **Delete** (with a confirmation) removes it.
 - **Quick-complete** *(optional)* — turn it on in the phone settings and a single **Select**
-  ticks a task off; long-press still opens the menu. Ticked tasks stay in place, crossed out,
+  ticks a task without subtasks off; long-press still opens the menu. Ticked tasks stay in place, crossed out,
   and pressing one again undoes it. They are completed together once you leave the watch alone
   for four seconds, or when you leave the list.
 - **Sound on completion** *(optional)* — a short two-note tone when a task is ticked off,
@@ -139,14 +143,14 @@ stalling under WSL2.
 ## Architecture
 
 - `src/pkjs/index.js` — Todoist API v1 (Bearer auth): `GET /projects`, `GET /labels`,
-  `GET /tasks` (per list, `today | overdue`, and `@label` filters), `GET /tasks/{id}` (details
-  on demand), `POST /tasks` (with `due_string`), `POST /tasks/{id}/close`, `DELETE /tasks/{id}`.
+  `GET /tasks` (per list, `today | overdue`, `@label` and `subtask` filters, page by page),
+  `GET /tasks/{id}` (details on demand), `POST /tasks` (with `due_string`), `POST /tasks/{id}/close`, `DELETE /tasks/{id}`.
   Fetches on the phone and streams only `id + title + due + done` to the watch, one message per
   ACK, so the inbox never overflows; a task's description + labels are fetched separately when
   its detail view opens. When enabled, it also pushes timeline pins to the Rebble timeline web
   API (`getTimelineToken` → `PUT`/`DELETE /v1/user/pins/{id}`), keyed by task id.
 - `src/pkjs/due.js` (reading a due date), `today.js` (order and times of the Today list),
-  `projects.js` (order of the lists), `sections.js`
+  `projects.js` (order of the lists), `levels.js` (tasks within tasks), `sections.js`
   (which sections are folded, kept on the phone) — tests in `tools/test/`, run with `node`.
 - `src/pkjs/i18n.js` — translations and the Clay settings page; the list checkboxes are
   generated at runtime from your live Todoist lists.

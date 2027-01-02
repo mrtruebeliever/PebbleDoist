@@ -1,15 +1,12 @@
 # PebbleDoist — roadmap
 
-Backlog from code/UX reviews and user feedback, last checked against 1.11.0. What has shipped
+Backlog from code/UX reviews and user feedback, last checked against 1.12.0. What has shipped
 is in [`CHANGELOG.md`](CHANGELOG.md).
 
 Effort: **S** small · **M** medium · **L** large.
 
 ## Next
 
-- **Open subtasks instead of completing the parent** — Select on a task with subtasks completes
-  it, and Todoist then completes every subtask along with it. Open the subtasks instead, at any
-  depth ([#9](https://github.com/mrtruebeliever/PebbleDoist/issues/9)). **M–L**
 - **Dictated dates in every language** — only Dutch dates are recognised now, and never with a
   time ([#8](https://github.com/mrtruebeliever/PebbleDoist/issues/8)). **M**
 - **Duration on timeline pins** — a pin takes a `duration` in minutes; pass on the one from

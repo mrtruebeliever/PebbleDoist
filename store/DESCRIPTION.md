@@ -28,11 +28,14 @@ FEATURES
   all your lists.
 • Details — a task's full title, deadline, description and labels as coloured
   badges, with its open subtasks listed underneath, each with a checkbox.
+• Subtasks — a task with subtasks shows an arrow and opens them as their own
+  list, as deep as they go. BACK returns one level up.
 • Add by voice — dictate a new task, or a new subtask straight into the task you
   are looking at. Bound to Quick Launch, one press starts the dictation.
 • Complete or delete — a task's menu completes it in Todoist right away, or
   deletes it after a confirmation. Optional quick-complete turns a single press
-  into a tick: tick several in a row, and press again to undo one.
+  into a tick: tick several in a row, and press again to undo one. A task with
+  subtasks is only completed after a confirmation, never by accident.
 • Touchscreen on Pebble Time 2: tap a row to open it or tick it off, drag to
   scroll, swipe right to go back. One tap is enough everywhere. The buttons keep
   working exactly as they did.

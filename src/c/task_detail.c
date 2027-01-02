@@ -7,6 +7,7 @@
 #include "theme.h"
 #include "touch_nav.h"
 #include "ticks.h"
+#include "task_list.h"
 #include <pebble.h>
 
 static Window      *s_window = NULL;
@@ -94,7 +95,8 @@ static void badges_update(Layer *layer, GContext *ctx) {
 // Todoist subtasks are tasks with a parent. The phone keeps them out of the task
 // list and streams the open ones here instead, so a task's children live in one
 // place. A row can be ticked off (by tap, or from the Select menu); it then waits,
-// ticked, like in the task list (ticks.h), so a mis-tap costs nothing.
+// ticked, like in the task list (ticks.h), so a mis-tap costs nothing. One that has
+// subtasks of its own opens those in the task list instead, like there.
 
 #define SUB_HEADER_H  28   // separator + section header above the rows
 #define SUB_ROW_PAD    5
@@ -146,6 +148,8 @@ static int render_subtasks(GContext *ctx, int ox, int oy, int width, bool draw) 
           i18n(STR_UNDO), hint_font, GRect(0, 0, 90, 18),
           GTextOverflowModeTrailingEllipsis, GTextAlignmentLeft);
       hint_w = hs.w + 6;
+    } else if (s->sub_count) {
+      hint_w = 32;   // the number and an arrow
     }
 
     int text_w = width - SUB_TEXT_X - hint_w;
@@ -188,6 +192,14 @@ static int render_subtasks(GContext *ctx, int ox, int oy, int width, bool draw) 
         graphics_draw_text(ctx, i18n(STR_UNDO), hint_font,
                            GRect(ox + width - hint_w, ry + SUB_ROW_PAD - 1, hint_w, 18),
                            GTextOverflowModeFill, GTextAlignmentRight, NULL);
+      } else if (s->sub_count) {
+        char buf[6];
+        snprintf(buf, sizeof(buf), "%d", (int)s->sub_count);
+        graphics_context_set_text_color(ctx, theme_row_dim(focused));
+        graphics_draw_text(ctx, buf, hint_font,
+                           GRect(ox + width - hint_w, ry + SUB_ROW_PAD - 1, hint_w - 12, 18),
+                           GTextOverflowModeFill, GTextAlignmentRight, NULL);
+        theme_draw_arrow(ctx, GPoint(ox + width - 2, box_y + SUB_BOX / 2), ink);
       }
     }
     y += rh;
@@ -259,16 +271,28 @@ static void subtask_toggle(const char *id) {
   task_detail_reload();
 }
 
+// Select or a tap on a subtask.
+static void subtask_select(const Subtask *s) {
+  // One ticked through the menu is undone like any other.
+  if (!s->sub_count || ticks_has(s->id)) { subtask_toggle(s->id); return; }
+  Subtask child = *s;
+  complete_ticked();   // moves the rows
+  task_list_open_nested(s_task_id, s_title_buf, child.id, child.title);
+  window_stack_remove(s_window, true);
+}
+
 // --- Select menu (Add subtask / Complete a subtask) --------------------------
 //
 // Ids are snapshotted when the menu opens: a background re-stream can reorder or
 // replace the data array while the menu is up, and an index into it would then
 // tick off the wrong task.
-static char s_menu_ids[MAX_SUBTASKS][TASK_ID_LEN];
+// On the heap, as it is big for the 2 Duo and the menu is rarely open.
+static char (*s_menu_ids)[TASK_ID_LEN] = NULL;
+static int s_menu_count = 0;
 
 static void sub_complete_performed(ActionMenu *menu, const ActionMenuItem *item, void *context) {
   int idx = (int)(uintptr_t)action_menu_item_get_action_data(item);
-  if (idx >= 0 && idx < MAX_SUBTASKS) { subtask_toggle(s_menu_ids[idx]); }
+  if (s_menu_ids && idx >= 0 && idx < s_menu_count) { subtask_toggle(s_menu_ids[idx]); }
 }
 
 static void detail_add_sub_result(DictationResult result, const char *transcript) {
@@ -287,12 +311,17 @@ static void detail_add_sub_performed(ActionMenu *menu, const ActionMenuItem *ite
 
 static void detail_menu_did_close(ActionMenu *menu, const ActionMenuItem *performed, void *context) {
   action_menu_hierarchy_destroy((ActionMenuLevel *)context, NULL, NULL);
+  free(s_menu_ids);
+  s_menu_ids = NULL;
 }
 
 static void open_detail_menu(void) {
   int n = data_subtask_count();
   int open_count = 0;
-  for (int i = 0; i < n && open_count < MAX_SUBTASKS; i++) {
+  free(s_menu_ids);
+  s_menu_ids = n ? malloc(n * sizeof(*s_menu_ids)) : NULL;
+  if (!s_menu_ids) n = 0;   // just "Add subtask" then
+  for (int i = 0; i < n; i++) {
     Subtask *s = data_subtask(i);
     if (s && s->id[0] && !ticks_has(s->id)) {
       strncpy(s_menu_ids[open_count], s->id, TASK_ID_LEN - 1);
@@ -300,6 +329,8 @@ static void open_detail_menu(void) {
       open_count++;
     }
   }
+
+  s_menu_count = open_count;
 
   ActionMenuLevel *root = action_menu_level_create(open_count > 0 ? 2 : 1);
   action_menu_level_add_action(root, i18n(STR_ADD_SUBTASK), detail_add_sub_performed, NULL);
@@ -426,7 +457,7 @@ static void detail_up(ClickRecognizerRef recognizer, void *context) {
 
 static void detail_select_click(ClickRecognizerRef recognizer, void *context) {
   Subtask *s = (s_focus >= 0) ? data_subtask(s_focus) : NULL;
-  if (s && s->id[0]) { subtask_toggle(s->id); return; }
+  if (s && s->id[0]) { subtask_select(s); return; }
   open_detail_menu();
 }
 
@@ -603,7 +634,7 @@ void task_detail_handle_touch(const TouchEvent *event) {
       Subtask *s = (i >= 0) ? data_subtask(i) : NULL;
       if (s && s->id[0]) {
         set_focus(i);            // buttons carry on from the row just tapped
-        subtask_toggle(s->id);
+        subtask_select(s);
       }
       break;
     }
@@ -624,7 +655,7 @@ static void tap_at(GPoint point) {
   Subtask *s = (i >= 0) ? data_subtask(i) : NULL;
   if (s && s->id[0]) {
     set_focus(i);            // buttons carry on from the row just tapped
-    subtask_toggle(s->id);
+    subtask_select(s);
   }
 }
 #endif

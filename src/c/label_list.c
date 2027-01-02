@@ -206,6 +206,7 @@ static void window_unload(Window *window) {
   if (s_header) { layer_destroy(s_header); s_header = NULL; }
   window_destroy(s_window);
   s_window = NULL;
+  data_clear_labels();
 }
 
 static void window_appear(Window *window)    { s_shown = true; apply_colors(); header_bar_set_active(s_header, i18n(STR_LABELS), HEADER_COUNT_NONE); update_refresh_bar(); touch_nav_set_settled_handler(touch_settled); }

@@ -6,6 +6,7 @@ var projects = require('./projects');
 var sectionState = require('./sections');
 var closes = require('./closes');
 var today = require('./today');
+var levels = require('./levels');
 
 // LANG stores the raw setting: '255' = Automatic (follow watch locale), or '0'..'4'.
 function getLangRaw() { var v = localStorage.getItem('LANG'); return (v == null || v === '') ? '255' : v; }
@@ -32,11 +33,23 @@ var MAX_SUBTASKS = 24;   // mirrors data.h
 var MAX_SECTIONS = 16;   // mirrors data.h
 var TODAY_ID = 'today';
 
-// In-memory cache + what the watch is currently showing (for reloads). `detailId`
-// is the task whose detail view is open, or '' — the watch sets it on open and
-// clears it on close, so a subtask change can refresh that view too.
-var taskCache = {};
+// What the watch is currently showing (for reloads). `detailId` is the task whose
+// detail view is open, or '' — the watch sets it on open and clears it on close,
+// so a subtask change can refresh that view too.
 var current = { projectId: '', detailId: '' };
+
+// The lists as they last came from Todoist, so that going into a task's subtasks
+// and back again does not have to wait: { listId: { tasks, sections, subs } }.
+// Forgotten as soon as anything changes. `lists[projectId].tasks` holds every open
+// task of a project, the subtasks at any depth included.
+var lists = {};
+var listsAge = 0;       // goes up when they are forgotten
+var projectOf = {};     // task id -> project id, of every task seen
+
+function forgetLists() { lists = {}; listsAge++; }
+function noteProjects(raw) {
+  raw.forEach(function (t) { projectOf[String(t.id)] = String(t.project_id || ''); });
+}
 
 // Each load of a list or of a detail view gets a number. When a newer one starts,
 // the older stops, so the watch never receives two of them mixed together.
@@ -127,6 +140,27 @@ function apiGetList(path, cb) {
   request('GET', path, null, function (ok, status, data) {
     cb(ok ? asList(data) : null);
   });
+}
+
+// The same for a list that may be longer than one page of 200; cb(listOrNull).
+// A list that is not complete counts as failed: the number of subtasks depends on it.
+var MAX_PAGES = 10;
+function apiGetAll(path, cb) {
+  var all = [];
+  function page(cursor, left) {
+    request('GET', path + (cursor ? '&cursor=' + encodeURIComponent(cursor) : ''), null,
+      function (ok, status, data) {
+        if (!ok) { cb(null); return; }
+        all = all.concat(asList(data));
+        var more = data && data.next_cursor;
+        if (more && left > 1) { page(more, left - 1); } else { cb(more ? null : all); }
+      });
+  }
+  page('', MAX_PAGES);
+}
+
+function fetchProjectTasks(projectId, cb) {
+  apiGetAll('/tasks?project_id=' + encodeURIComponent(projectId) + '&limit=200', cb);
 }
 
 // POST with optional JSON body; cb(ok, data).
@@ -282,6 +316,7 @@ function loadProjects() {
   var out = [];
   var failures = 0;
   var i = 0;
+  var age = listsAge;
   // Todoist's order can change at any time, so it is fetched alongside the
   // counts; if that fails the last known order is used.
   var sort = getProjectSort();
@@ -303,7 +338,10 @@ function loadProjects() {
     var p = sel[i];
     apiGetList('/tasks?project_id=' + encodeURIComponent(p.id) + '&limit=200', function (tasks) {
       if (tasks === null) { failures++; }
-      else { taskCache[p.id] = tasks; }
+      else if (tasks.length < 200 && age === listsAge && !lists[p.id]) {
+        noteProjects(tasks);
+        lists[p.id] = { tasks: tasks };   // no sections: for the subtasks only
+      }
       out.push({ id: p.id, name: p.name, count: tasks ? topLevelCount(tasks) : 0 });
       i++;
       step();
@@ -341,20 +379,6 @@ function formatDue(due, minutes) {
   return String(due.string || '');
 }
 
-// A subtask in Todoist is simply a task with a parent. Counts the open children
-// each task has within `raw` — enough for a project list, where Todoist returns
-// a project's tasks and their subtasks in the same response.
-function subCounts(raw) {
-  var m = {};
-  (raw || []).forEach(function (t) {
-    if (t.parent_id) {
-      var p = String(t.parent_id);
-      m[p] = (m[p] || 0) + 1;
-    }
-  });
-  return m;
-}
-
 // Counts only top-level tasks, so a project's badge matches the rows shown.
 function topLevelCount(raw) {
   var n = 0;
@@ -363,13 +387,13 @@ function topLevelCount(raw) {
 }
 
 // Maps Todoist task objects to the small {id,title,done,due,sub} the watch needs.
+// `counts` has the number of open subtasks per task (see levels.js).
 // `prefixProject` adds "Project · " for the mixed Vandaag view. `dropChildren`
-// leaves subtasks out of the list — they belong to their parent's detail view.
+// leaves subtasks out of the list — they have a list of their own.
 // The cross-project views (Today, label) keep them: a subtask due today is a
 // task the user has to see, exactly as in Todoist itself. `withTimes` (Today) adds
 // when each task starts and how long it takes.
-function mapTasks(raw, prefixProject, dropChildren, withTimes) {
-  var counts = subCounts(raw);
+function mapTasks(raw, counts, prefixProject, dropChildren, withTimes) {
   var out = [];
   (raw || []).forEach(function (t) {
     if (dropChildren && t.parent_id) { return; }
@@ -449,48 +473,120 @@ function getLabelTasks(name, cb) {
   });
 }
 
-function loadTasks(projectId) {
-  var token = getToken();
-  if (!token) { sendLoad(LOAD_UNCONFIGURED); return; }
-  current.projectId = projectId;
-  sendLoad(LOAD_LOADING);
-  var load = ++listLoad;
+function isMixed(listId) {   // tasks of several projects
+  return listId === TODAY_ID || listId.indexOf(LABEL_PREFIX) === 0;
+}
 
-  var isToday = (projectId === TODAY_ID);
-  var isLabel = projectId.indexOf(LABEL_PREFIX) === 0;
-  var mixed = isToday || isLabel;   // prefix rows with the project name (cross-project view)
-  function done(raw) {
-    if (load !== listLoad) { return; }
-    raw = closer.without(raw);
-    if (raw === null) { sendLoad(LOAD_ERROR); return; }
-    if (!mixed) { taskCache[projectId] = raw; }
-    var shown = isToday ? today.arrange(raw, new Date(), MAX_TASKS) : raw;
-    streamTasks(load, projectId, mapTasks(shown, mixed, !mixed, isToday), isToday ? raw.length : undefined);
+// Gets a list from Todoist; cb(listOrNull), in the form `lists` keeps.
+function fetchList(listId, cb) {
+  var age = listsAge;
+  function keep(id, list) {
+    noteProjects(list.tasks);
+    if (age === listsAge) { lists[id] = list; }
+    cb(list);
   }
-  if (isToday) {
-    getTodayTasks(done);
-  } else if (isLabel) {
-    getLabelTasks(projectId.slice(LABEL_PREFIX.length), done);
+  if (isMixed(listId)) {
+    // The subtasks are fetched as well: the list itself has only those that are due
+    // today (or carry the label), and a task has to show that it has any.
+    var tasks, subs, pending = 2;
+    var both = function () {
+      if (--pending > 0) { return; }
+      if (!tasks) { cb(null); return; }
+      if (!subs) { console.log('subtasks not fetched, counting the ones we know'); }
+      keep(listId, { tasks: tasks, subs: subs });
+    };
+    var got = function (list) { tasks = list; both(); };
+    if (listId === TODAY_ID) { getTodayTasks(got); }
+    else { getLabelTasks(listId.slice(LABEL_PREFIX.length), got); }
+    apiGetAll('/tasks/filter?query=subtask&limit=200', function (list) { subs = list; both(); });
+  } else if (levels.isLevel(listId)) {
+    // A whole project at once, which also says which subtasks have their own.
+    var id = levels.parentOf(listId);
+    var ofProject = function (projectId) {
+      fetchProjectTasks(projectId, function (list) {
+        if (!list) { cb(null); return; }
+        var known = lists[projectId];
+        keep(projectId, { tasks: list, sections: known && known.sections });
+      });
+    };
+    if (projectOf[id]) { ofProject(projectOf[id]); return; }
+    request('GET', '/tasks/' + encodeURIComponent(id), null, function (ok, status, data) {
+      if (ok && data && data.project_id) { ofProject(String(data.project_id)); } else { cb(null); }
+    });
   } else {
     // Tasks and sections in parallel; a failed section fetch only loses the
     // headers, never the list.
-    var rawTasks, sections, pending = 2;
+    var raw, sections, left = 2;
     var finish = function () {
-      if (--pending > 0 || load !== listLoad) { return; }
-      rawTasks = closer.without(rawTasks);
-      if (rawTasks === null) { sendLoad(LOAD_ERROR); return; }
-      taskCache[projectId] = rawTasks;
+      if (--left > 0) { return; }
+      if (!raw) { cb(null); return; }
       if (sections) {
-        sectionState.prune(projectId, sections.map(function (s) { return String(s.id); }));
+        sectionState.prune(listId, sections.map(function (s) { return String(s.id); }));
       }
-      var g = groupBySection(mapTasks(rawTasks, false, true), sections);
-      streamTasks(load, projectId, g.tasks, undefined, g.sections);
+      keep(listId, { tasks: raw, sections: sections || undefined });
     };
-    apiGetList('/tasks?project_id=' + encodeURIComponent(projectId) + '&limit=200',
-      function (list) { rawTasks = list; finish(); });
-    apiGetList('/sections?project_id=' + encodeURIComponent(projectId) + '&limit=200',
+    fetchProjectTasks(listId, function (list) { raw = list; finish(); });
+    apiGetList('/sections?project_id=' + encodeURIComponent(listId) + '&limit=200',
       function (list) { sections = list; finish(); });
   }
+}
+
+// The list as it was last fetched, if nothing changed since.
+function savedList(listId) {
+  if (levels.isLevel(listId)) { return lists[projectOf[levels.parentOf(listId)]]; }
+  var list = lists[listId];
+  return list && (isMixed(listId) || list.sections) ? list : undefined;
+}
+
+// The number of open subtasks of the tasks in a mixed list. Without the list of all
+// subtasks it goes by the projects seen so far and by the list itself.
+function mixedCounts(list) {
+  if (list.subs) { return levels.counts(closer.without(list.subs)); }
+  var m = levels.counts(closer.without(list.tasks));
+  Object.keys(lists).forEach(function (id) {
+    if (isMixed(id)) { return; }
+    var c = levels.counts(closer.without(lists[id].tasks));
+    Object.keys(c).forEach(function (t) { m[t] = Math.max(m[t] || 0, c[t]); });
+  });
+  return m;
+}
+
+// What the watch gets to see of a list: { tasks, sections, todayCount }.
+function viewOf(listId, list) {
+  var raw = closer.without(list.tasks);
+  if (isMixed(listId)) {
+    var isToday = listId === TODAY_ID;
+    var shown = isToday ? today.arrange(raw, new Date(), MAX_TASKS) : raw;
+    return { tasks: mapTasks(shown, mixedCounts(list), true, false, isToday),
+             todayCount: isToday ? raw.length : undefined };
+  }
+  if (levels.isLevel(listId)) {
+    return { tasks: mapTasks(levels.children(raw, levels.parentOf(listId)), levels.counts(raw)) };
+  }
+  return groupBySection(mapTasks(raw, levels.counts(raw), false, true), list.sections);
+}
+
+// Sends a list to the watch: at once as it was last fetched, when we have that, and
+// again if Todoist turns out to have something else by now.
+function loadTasks(listId) {
+  if (!getToken()) { sendLoad(LOAD_UNCONFIGURED); return; }
+  current.projectId = listId;
+  var load = ++listLoad;
+  var sent = null;
+  function show(list) {
+    var view = viewOf(listId, list);
+    var text = JSON.stringify(view);
+    if (text === sent) { return; }
+    sent = text;
+    load = ++listLoad;   // ends the sending of an earlier one
+    streamTasks(load, listId, view.tasks, view.todayCount, view.sections);
+  }
+  var saved = savedList(listId);
+  if (saved) { show(saved); } else { sendLoad(LOAD_LOADING); }
+  fetchList(listId, function (list) {
+    if (load !== listLoad) { return; }
+    if (list) { show(list); } else if (!saved) { sendLoad(LOAD_ERROR); }
+  });
 }
 
 // Fetches the user's labels and streams their names to the watch.
@@ -504,24 +600,9 @@ function loadLabels() {
   });
 }
 
-// Fetches a task's open subtasks. v1 takes a parent_id filter; if that form is
-// refused, fall back to the parent's project list filtered here.
-function getSubtasks(taskId, projectId, cb) {
-  request('GET', '/tasks?parent_id=' + encodeURIComponent(taskId) + '&limit=100', null,
-    function (ok, status, data) {
-      if (ok) { cb(asList(data)); return; }
-      if (!projectId) { cb([]); return; }
-      apiGetList('/tasks?project_id=' + encodeURIComponent(projectId) + '&limit=200',
-        function (list) {
-          if (!list) { cb([]); return; }
-          cb(list.filter(function (t) { return String(t.parent_id || '') === String(taskId); }));
-        });
-    });
-}
-
 // Sends the detail head (description + labels + subtask count), then streams the
 // subtasks one message at a time, advancing on each ACK.
-function streamTaskDetail(load, taskId, desc, labels, subs) {
+function streamTaskDetail(load, taskId, desc, labels, subs, counts) {
   var count = Math.min(subs.length, MAX_SUBTASKS);
   var head = {};
   head[keys.TASK_DETAIL_ID] = String(taskId);
@@ -536,6 +617,8 @@ function streamTaskDetail(load, taskId, desc, labels, subs) {
       msg[keys.SUB_INDEX] = i;
       msg[keys.SUB_ID] = String(subs[i].id);
       msg[keys.SUB_TITLE] = String(subs[i].content || '').substring(0, 95);
+      var sub = counts[String(subs[i].id)];
+      if (sub) { msg[keys.TASK_SUBCOUNT] = sub; }
       sendRecord(msg, 'subtask ' + i, function () { i++; next(); });
     }
     next();
@@ -556,10 +639,12 @@ function sendTaskDetail(taskId) {
       labels = (data.labels || []).join(',').substring(0, 150);
       projectId = data.project_id ? String(data.project_id) : '';
     }
-    getSubtasks(taskId, projectId, function (subs) {
+    function send(raw) {
       if (load !== detailLoad) { return; }
-      streamTaskDetail(load, taskId, desc, labels, closer.without(subs));
-    });
+      raw = closer.without(raw || []);
+      streamTaskDetail(load, taskId, desc, labels, levels.children(raw, taskId), levels.counts(raw));
+    }
+    if (projectId) { fetchProjectTasks(projectId, send); } else { send(null); }
   });
 }
 
@@ -650,6 +735,7 @@ function addTask(projectId, content) {
   var p = parseDictated(content);
   console.log('addTask: title="' + p.title + '" due="' + p.dues[0] + '"');
   createWithDue({ content: p.title, project_id: projectId }, p.dues, function (ok) {
+    forgetLists();
     if (ok) { loadTasks(projectId); syncTimeline(); }
     else { sendLoad(LOAD_ERROR); }
   });
@@ -661,6 +747,7 @@ function addSubtask(parentId, content) {
   var p = parseDictated(content);
   console.log('addSubtask: title="' + p.title + '" due="' + p.dues[0] + '"');
   createWithDue({ content: p.title, parent_id: parentId }, p.dues, function (ok) {
+    forgetLists();
     if (ok) { loadTasks(current.projectId); refreshDetail(); syncTimeline(); }
     else { sendLoad(LOAD_ERROR); }
   });
@@ -669,6 +756,7 @@ function addSubtask(parentId, content) {
 var closer = closes.create(function (taskId, cb) {
   apiPost('/tasks/' + encodeURIComponent(taskId) + '/close', null, cb);
 }, function (allOk) {
+  forgetLists();
   // Closing a subtask from the detail view leaves that view open, so refresh it
   // as well as the list behind it.
   if (allOk) { loadTasks(current.projectId); refreshDetail(); }
@@ -683,7 +771,9 @@ function closeTasks(joined, seq) {
 
 function deleteTask(taskId) {
   if (!taskId) return;
+  forgetLists();
   request('DELETE', '/tasks/' + encodeURIComponent(taskId), null, function (ok) {
+    forgetLists();
     if (ok) { loadTasks(current.projectId); syncTimeline(); }
     else { sendLoad(LOAD_ERROR); }
   });
@@ -952,6 +1042,7 @@ Pebble.addEventListener('webviewclosed', function (e) {
               ' selKeys=' + Object.keys(sRaw).join(','));
 
   localStorage.setItem('TOKEN', token);
+  forgetLists();   // perhaps another account
   localStorage.setItem('SEL', JSON.stringify(sel));
   localStorage.setItem('LANG', String(lang));
   localStorage.setItem('FONT_SIZE', String(fontSize));

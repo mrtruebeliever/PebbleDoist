@@ -27,7 +27,8 @@ static void free_tasks(TaskList *l) {
   free(l);
 }
 
-static Label   s_labels[MAX_LABELS];
+static Label  *s_labels = NULL;   // on the heap while the label list is open
+static int     s_label_room = 0;
 static int     s_label_count = 0;
 
 typedef struct {
@@ -303,17 +304,27 @@ int data_label_count(void) { return s_label_count; }
 
 void data_set_label_count(int n) {
   if (n < 0) n = 0;
-  if (n > MAX_LABELS) n = MAX_LABELS;
+  if (n > s_label_room) n = s_label_room;
   s_label_count = n;
+}
+
+void data_labels_begin(int total) {
+  data_clear_labels();
+  if (total > MAX_LABELS) total = MAX_LABELS;
+  if (total <= 0) return;
+  s_labels = alloc_rows(0, sizeof(Label), &total, false);
+  if (s_labels) s_label_room = total;
 }
 
 void data_clear_labels(void) {
   s_label_count = 0;
-  memset(s_labels, 0, sizeof(s_labels));
+  s_label_room = 0;
+  free(s_labels);
+  s_labels = NULL;
 }
 
 Label *data_label(int i) {
-  if (i < 0 || i >= MAX_LABELS) return NULL;
+  if (i < 0 || i >= s_label_room) return NULL;
   return &s_labels[i];
 }
 
